@@ -551,12 +551,13 @@ const bridge={
     logLine('< '+JSON.stringify(m),m.op==='error'||m.op==='estop'?'err':'rx');
     if(m.op==='error'){sfx.buzz();say('ROBOT ERROR','Robot error: '+(m.message||'unknown'));}
     else if(m.op==='estop'){stopCmd(true);}
+    else if(m.op==='done'&&m.task==='adjust_xy'){sfx.get();say('ADJUST XY DONE','Robot: Adjust XY finished, hand-eye calibration saved');}
   }
 };
 const rState=document.getElementById('rState');
 function showRobotState(m){   // real robot state reported by the server
   const j=(m.joints||[]).map((v,i)=>'J'+(i+1)+' '+(+v).toFixed(0)).join(' '),p=m.pose?'  TCP '+m.pose.map(v=>(+v).toFixed(0)).join(', ')+' mm':'';
-  rState.hidden=false;rState.textContent='ROBOT '+(m.moving?'MOVING ('+(m.task||'')+')':'IDLE')+'  '+j+p+(m.hand?'  hand '+m.hand:'');}
+  rState.hidden=false;rState.textContent='ROBOT '+(m.moving?'MOVING ('+(m.task||'')+')':'IDLE')+'  '+j+p+(m.hand?'  hand '+m.hand:'')+(m.tcp_height!=null?'  height '+m.tcp_height+' mm':'');}
 wsUrlEl.value=bridge.url;
 wsBtn.addEventListener('click',()=>{audio();bridge.want?bridge.disconnect():bridge.connect(wsUrlEl.value);});
 wsUrlEl.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();bridge.connect(wsUrlEl.value);}});
@@ -898,7 +899,7 @@ document.querySelectorAll('[data-act]').forEach(b=>b.addEventListener('click',()
   if(a==='left')moveSel(-1,0);else if(a==='right')moveSel(1,0);else if(a==='up')moveSel(0,-1);else if(a==='down')moveSel(0,1);
   else if(a==='go')pick(figs[sel]);else if(a==='reset')reset();
   else if(a==='ai')aiRun();else if(a==='grab')clawCmd(true);else if(a==='release')clawCmd(false);else if(a==='home')homeCmd();else if(a==='stop')stopCmd();
-  else if(a==='calib')calToggle(!calibMode);else if(a==='calClose')calToggle(false);else if(a==='calApply')calApply();
+  else if(a==='calib'){if(bridge.online&&!calibMode)robotAdjustXY();else calToggle(!calibMode);}else if(a==='calClose')calToggle(false);else if(a==='calApply')calApply();
   else if(a==='calDefault'){CAL=CAL_DEF.map(p=>({...p}));calRender();calApply();}
   else if(a==='bgm'){bgmOn=!bgmOn;b.textContent=bgmOn?'BGM ON':'BGM OFF';}
   else if(a==='sound'){muted=!muted;b.textContent=muted?'SOUND OFF':'SOUND ON';}
@@ -921,6 +922,13 @@ const calEl=document.getElementById('calib'),calRows=document.getElementById('ca
 function calRender(){calRows.innerHTML=CAL.map((p,i)=>`<tr><td>P${i+1}${i===calNext&&calibMode?' &lt;':''}</td><td>${Math.round(p.sx)}</td><td>${Math.round(p.sy)}</td>
   <td><input type="number" step="1" data-i="${i}" data-k="ax" value="${p.ax}" aria-label="P${i+1} arm X mm"></td><td><input type="number" step="1" data-i="${i}" data-k="ay" value="${p.ay}" aria-label="P${i+1} arm Y mm"></td></tr>`).join('');}
 calRows.addEventListener('input',e=>{const t=e.target;if(t.dataset.k)CAL[+t.dataset.i][t.dataset.k]=+t.value;});
+// CALIB while connected to the robot: run uroarm's Adjust XY (hand-eye calibration) on the robot.
+// Offline, CALIB opens the on-screen 3-point calibration of this GUI instead.
+function robotAdjustXY(){
+  if(busy){sfx.buzz();return;}
+  if(!confirm('Run Adjust XY on the robot?\nThe arm moves over 4 points twice and lowers itself to measure the TCP height with the markers.'))return;
+  sfx.select();bridge.send({op:'adjust_xy'});say('ADJUST XY...','Robot: Adjust XY (hand-eye calibration) running...');
+}
 function calToggle(on){if(on&&busy){sfx.buzz();return;}calibMode=on;calEl.hidden=!on;calBtn.classList.toggle('on',on);calNext=0;calRender();
   say(on?'CALIB: TAP P1':'TAP A FIGURE',on?'Calibration: tap point P1 on the screen':'Tap a figure to catch it');if(!on)idleSay();}
 function calApply(){const m=affine(CAL);if(!m){calOut.textContent='Points are in a line: pick 3 spread-out points';sfx.buzz();return;}

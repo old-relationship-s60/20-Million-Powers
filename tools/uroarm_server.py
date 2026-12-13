@@ -20,6 +20,7 @@ Commands from the GUI (JSON, one per frame) and what this server does with them
   gripper open/close    open_hand() / close_hand()
   jog_start dx,dy,dz    move the TCP continuously (-1/0/1 per axis) until jog_stop
   jog_stop              end the jog
+  adjust_xy             arm.py "Reset" + "Adjust XY": hand-eye calibration (CALIB button)
   detect                arm.py "AI": start inference, reply with the work position
   pick                  arm.py "Grab": grab() using the latest AI detection
   movej / movel / jog / detections / calibration / delivered / reset
@@ -28,9 +29,9 @@ Commands from the GUI (JSON, one per frame) and what this server does with them
 Messages to the GUI
   ack {id}                       every command that arrived
   error {id, message}            a command could not be done
-  state {joints, pose, moving, task, hand}   5 times a second
+  state {joints, pose, moving, task, hand[, tcp_height]}   5 times a second
   detections {results:[{scr, pos_mm}]}       answer to detect
-  done {task}                    a motion task finished (ready, grab, hand, ...)
+  done {task}                    a motion task finished (ready, grab, hand, adjust_xy, ...)
 """
 import argparse
 import asyncio
@@ -75,7 +76,16 @@ class Robot:
         self.use_camera = use_camera
         if use_camera:
             from camera import initCamera
+            from marker import init_markers
+            init_markers(self.params)
             initCamera(self.params)
+        # marker state used by arm.calibrate_xy() / get_tcp() (module globals in arm.py)
+        arm.marker_ids = self.params["marker-ids"]
+        arm.marker_table = np.array([[0] * 5] * len(arm.marker_ids), dtype=np.float32)
+        arm.plane_points = []
+        arm.normal_vector = None
+        arm.basis_point = None
+        arm.tcp_cam, arm.tcp_scr, arm.tcp_height = None, None, np.nan
         self.moving = None                # current motion generator (like arm.py's `moving`)
         self.task = None
         self.hand = None
@@ -107,7 +117,9 @@ class Robot:
                     task = self.task
                     self.stop()
                     await self.broadcast({"op": "error", "message": f"{task}: {e}"})
-            if self.use_camera and arm.inference is not None and self.moving is None:
+            if self.use_camera and self.task == "adjust_xy":
+                self.poll_markers()
+            elif self.use_camera and arm.inference is not None and self.moving is None:
                 self.poll_camera()
             now = time.time()
             if now - last_state >= STATE_EVERY:
@@ -126,6 +138,30 @@ class Robot:
         arm.frame = getCameraFrame()
         arm.inference.get(arm.frame)
 
+    def poll_markers(self):
+        # The camera part of arm.py's main loop: while Adjust XY runs, measure the TCP
+        # height from the ArUco markers (NaN while the arm is moving).
+        if time.time() - self.last_frame < 0.1:
+            return
+        from camera import getCameraFrame
+        from marker import detect_markers
+        self.last_frame = time.time()
+        arm.frame = getCameraFrame()
+        arm.tcp_height = np.nan
+        if arm.is_moving:
+            arm.tcp_cam, arm.tcp_scr = None, None
+            return
+        arm.frame, vecs = detect_markers(arm.marker_ids, arm.frame)
+        for ch, vec in enumerate(vecs):
+            if vec is None:
+                arm.marker_table[ch, :] = [np.nan] * 5
+            else:
+                arm.marker_table[ch, :] = vec
+                arm.marker_table[ch, 2] = np.abs(arm.marker_table[ch, 2])   # z should be positive
+        if arm.normal_vector is None:
+            arm.normal_vector, arm.basis_point = arm.set_plane(vecs[:3])
+        arm.tcp_cam, arm.tcp_scr, arm.tcp_height = arm.get_tcp()
+
     def state(self):
         joints = [round(float(servo_to_angle(ch, deg)), 1) for ch, deg in enumerate(servo_angles)]
         try:
@@ -133,8 +169,12 @@ class Robot:
             pose = [round(float(v), 1) for v in pose[:3]]
         except Exception:
             pose = None
-        return {"op": "state", "joints": joints, "pose": pose,
-                "moving": self.moving is not None, "task": self.task, "hand": self.hand}
+        msg = {"op": "state", "joints": joints, "pose": pose,
+               "moving": self.moving is not None, "task": self.task, "hand": self.hand}
+        if self.task == "adjust_xy":
+            h = arm.tcp_height
+            msg["tcp_height"] = None if h is None or np.isnan(h) else round(float(h), 1)
+        return msg
 
     async def broadcast(self, msg):
         if not self.clients:
@@ -175,7 +215,7 @@ class Robot:
             return
         if op == "gripper" and self.task == "grab":
             return    # the GUI's pick animation also opens/closes its claw; arm.grab() does the real one
-        if op in ("home", "gripper", "jog_start", "pick") and self.moving is not None and self.task != "jog":
+        if op in ("home", "gripper", "jog_start", "pick", "adjust_xy") and self.moving is not None and self.task != "jog":
             raise RuntimeError(f"busy ({self.task}); press STOP first")
         if op == "home":
             self.start("ready", arm.move_to_ready())
@@ -187,6 +227,8 @@ class Robot:
             self.start("jog", self.jog({k: msg.get(k, 0) for k in ("dx", "dy", "dz")}))
         elif op == "detect":
             return self.detect()
+        elif op == "adjust_xy":
+            self.adjust_xy()
         elif op == "pick":
             if self.work is None:
                 self.detect()
@@ -196,11 +238,22 @@ class Robot:
         # movej / movel / jog / detections / calibration / delivered / reset:
         # GUI animation and bookkeeping only. The real path comes from arm.grab().
 
+    def adjust_xy(self):
+        # arm.py "Reset" + "Adjust XY": measure the base plane again, then calibrate_xy()
+        # moves the TCP over 2 x 2 points twice, lowers it to PLACE_Z using the marker
+        # height and fits screen -> arm coordinates. The result goes to params["hand-eye"].
+        if not self.use_camera:
+            raise RuntimeError("camera is off (server started with --no-camera)")
+        arm.plane_points.clear()
+        arm.normal_vector, arm.basis_point = None, None
+        self.last_frame = 0.0
+        self.start("adjust_xy", arm.calibrate_xy())
+
     def detect(self):
         if not self.use_camera:
             raise RuntimeError("camera is off (server started with --no-camera)")
         if "hand-eye" not in self.params:
-            raise RuntimeError("no hand-eye calibration: run 'Adjust XY' in arm.py once")
+            raise RuntimeError("no hand-eye calibration: press CALIB (Adjust XY) first")
         if arm.inference is None:
             from infer import Inference
             arm.inference = Inference()

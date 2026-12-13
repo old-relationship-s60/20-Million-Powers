@@ -57,7 +57,8 @@ Each command is one JSON text frame:
 | `home` | HOME button | `joints` |
 | `stop` | STOP button (emergency stop) | none |
 | `detect`, `detections` | AI button | `results` [{label, conf, bbox_px, pos_mm}] |
-| `calibration` | CALIB → APPLY | `points`, `matrix` |
+| `calibration` | CALIB → APPLY (offline, on-screen calibration) | `points`, `matrix` |
+| `adjust_xy` | CALIB while connected (robot hand-eye calibration) | none |
 | `delivered`, `reset` | Figure dropped in GOAL / RESET | `slot`, `color`, `shape` |
 
 The robot can send these JSON frames back:
@@ -83,12 +84,17 @@ The robot can send these JSON frames back:
 | HOME | Ready: `move_to_ready()` |
 | GRAB / RELEASE (no AI target) | `close_hand()` / `open_hand()` |
 | D-pad / ▲▼ (hold) | Moves the TCP continuously in x / y / z (40 mm/s) using `inverse_kinematics()` |
+| CALIB (while connected) | Reset + Adjust XY: hand-eye calibration with `calibrate_xy()`. The result is saved to `data/arm.json`. |
 | AI | AI: starts `Inference` and returns the detected work position (camera pixels and arm mm) |
 | GRAB after AI | Grab: `grab()` with the latest detection |
 | STOP | Stops the current motion at once |
 
 ### Notes
-- **Hand-eye calibration:** run **Adjust XY** in `arm.py` once first. The GUI's CALIB only calibrates its own screen.
+- **Hand-eye calibration (CALIB):**
+  - While the GUI is connected, CALIB asks for confirmation, then runs Adjust XY on the robot.
+  - The arm moves over 4 points twice. At each point it lowers itself until the ArUco markers measure the TCP at `PLACE_Z`.
+  - The status line shows `height ... mm` while it runs. When it finishes, AI and GRAB use the new calibration.
+  - Without a connection, CALIB opens the GUI's own on-screen 3-point calibration instead.
 - **Jog direction:** if a D-pad direction moves the wrong way, flip the sign in `JOG_MAP` at the top of the server.
 - **During a grab:**
   - The real path comes from `arm.grab()`.
