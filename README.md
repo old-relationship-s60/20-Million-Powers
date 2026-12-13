@@ -51,7 +51,9 @@ Each command is one JSON text frame:
 | `movej` | Joint move (approach / goal / home) | `to`, `joints` [J1..J6] in degrees |
 | `movel` | Straight-line move (grasp / retreat) | `to`, `joints` |
 | `gripper` | GRAB / RELEASE / during picks | `state`: `open` or `close` |
-| `jog` | When a D-pad or Z button is released | `x_mm`, `y_mm`, `z_mm`, `joints` |
+| `jog_start` | D-pad / Z button pressed | `dx`, `dy`, `dz` (-1, 0 or 1) |
+| `jog_stop` | D-pad / Z button released | none |
+| `jog` | When a D-pad or Z button is released (GUI position summary) | `x_mm`, `y_mm`, `z_mm`, `joints` |
 | `home` | HOME button | `joints` |
 | `stop` | STOP button (emergency stop) | none |
 | `detect`, `detections` | AI button | `results` [{label, conf, bbox_px, pos_mm}] |
@@ -65,4 +67,31 @@ The robot can send these JSON frames back:
 | `ack` (`id`) | Confirms that the command arrived. Not shown in the log. |
 | `error` (`id`, `message`) | Shown in red. The status line shows the message. |
 | `estop` | Robot-side emergency stop. The app stops like the STOP button. |
-| Anything else (e.g. `state`) | Shown in the log in blue. |
+| `state` (`joints`, `pose`, `moving`, `task`, `hand`) | Shown on the line above the log (real robot joints and TCP position). |
+| Anything else (e.g. `detections`, `done`) | Shown in the log in blue. |
+
+## Using it as the GUI for uroarm
+[`tools/uroarm_server.py`](tools/uroarm_server.py) replaces the PySimpleGUI window of [uroarm](https://github.com/teatime77/uroarm)'s `arm.py`. It reuses `arm.py`'s motion code, so the servo settings, kinematics and hand-eye calibration in `data/arm.json` work as before.
+
+1. Copy `tools/uroarm_server.py` into the uroarm folder, next to `arm.py`.
+2. `pip install websockets`
+3. `python uroarm_server.py`. Add `--no-camera` to run without the camera and AI, or `--port` to change the port.
+4. Open this GUI and press **CONNECT** (`ws://localhost:8765`).
+
+| GUI | uroarm (`arm.py`) |
+|---|---|
+| HOME | Ready: `move_to_ready()` |
+| GRAB / RELEASE (no AI target) | `close_hand()` / `open_hand()` |
+| D-pad / ▲▼ (hold) | Moves the TCP continuously in x / y / z (40 mm/s) using `inverse_kinematics()` |
+| AI | AI: starts `Inference` and returns the detected work position (camera pixels and arm mm) |
+| GRAB after AI | Grab: `grab()` with the latest detection |
+| STOP | Stops the current motion at once |
+
+### Notes
+- **Hand-eye calibration:** run **Adjust XY** in `arm.py` once first. The GUI's CALIB only calibrates its own screen.
+- **Jog direction:** if a D-pad direction moves the wrong way, flip the sign in `JOG_MAP` at the top of the server.
+- **During a grab:**
+  - The real path comes from `arm.grab()`.
+  - The GUI animation and its `movej` / `movel` / `gripper` commands are only logged by the server, not executed.
+  - While a motion is running, other motion commands return a `busy` error. Press STOP first.
+- **Status line:** the server sends `state` 5 times a second. The GUI shows the real joint angles and TCP position on the line above the log.

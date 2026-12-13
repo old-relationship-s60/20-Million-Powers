@@ -43,6 +43,7 @@ button:active{transform:translate(2px,2px)}
 .conn label{color:#bcbcbc;font-size:12px}
 .conn input{flex:1;min-width:12em;font:13px ui-monospace,monospace;background:#191919;color:#f8f8f8;border:1px solid #5c5c5c;padding:4px 6px}
 .conn .pill{min-height:34px;font-size:12px;background:#1c1c1c;color:#e8e8e8}
+.rstate{margin:0 0 6px;font:12px ui-monospace,monospace;color:#f8d878}
 .conn b{font-weight:400;font-family:ui-monospace,monospace;min-width:8ch}
 .lamp{width:10px;height:10px;border-radius:50%;background:#7c7c7c;box-shadow:0 0 0 2px #000}
 .lamp.on{background:#58d854}.lamp.wait{background:#f8b800}.lamp.off{background:#f83800}
@@ -155,6 +156,7 @@ button:active{transform:translate(2px,2px)}
     <label for="wsUrl">Robot WebSocket</label><input id="wsUrl" type="text" spellcheck="false" autocomplete="off" value="ws://localhost:8765">
     <button class="pill" id="wsBtn" type="button">CONNECT</button>
   </div>
+  <p class="rstate" id="rState" hidden></p>
   <h2 id="logTitle">Robot commands (mock: not connected)</h2><ol id="log"></ol>
 </section>
 </main>
@@ -529,13 +531,13 @@ const bridge={
       this.send({op:'hello',app:'2000man-powers',protocol:1,joints:joints()});};
     ws.onmessage=e=>this.receive(e.data);
     ws.onerror=()=>{};   // details come with onclose
-    ws.onclose=e=>{this.ws=null;
+    ws.onclose=e=>{this.ws=null;rState.hidden=true;
       if(!this.want){this.setState('MOCK','');logLine('disconnected','sys');return;}
       const wait=Math.min(10,2**this.retry++);this.setState('RETRY '+wait+'S','off');
       logLine('connection closed (code '+e.code+'), retrying in '+wait+' s','err');
       this.timer=setTimeout(()=>this.connect(),wait*1000);};
   },
-  disconnect(){this.want=false;clearTimeout(this.timer);if(this.ws){this.ws.close(1000,'bye');}else this.setState('MOCK','');},
+  disconnect(){rState.hidden=true;this.want=false;clearTimeout(this.timer);if(this.ws){this.ws.close(1000,'bye');}else this.setState('MOCK','');},
   send(cmd){
     const msg={id:++this.seq,ts:Date.now(),...cmd},txt=JSON.stringify(msg);
     if(this.online){this.ws.send(txt);logLine('> '+JSON.stringify(cmd));}
@@ -545,11 +547,16 @@ const bridge={
   receive(data){
     let m;try{m=JSON.parse(data);}catch(e){logLine('< '+data,'rx');return;}
     if(m.op==='ack')return;                     // quiet: acks only confirm delivery
+    if(m.op==='state'){showRobotState(m);return;}   // periodic (5 Hz): shown in the panel, not the log
     logLine('< '+JSON.stringify(m),m.op==='error'||m.op==='estop'?'err':'rx');
     if(m.op==='error'){sfx.buzz();say('ROBOT ERROR','Robot error: '+(m.message||'unknown'));}
     else if(m.op==='estop'){stopCmd(true);}
   }
 };
+const rState=document.getElementById('rState');
+function showRobotState(m){   // real robot state reported by the server
+  const j=(m.joints||[]).map((v,i)=>'J'+(i+1)+' '+(+v).toFixed(0)).join(' '),p=m.pose?'  TCP '+m.pose.map(v=>(+v).toFixed(0)).join(', ')+' mm':'';
+  rState.hidden=false;rState.textContent='ROBOT '+(m.moving?'MOVING ('+(m.task||'')+')':'IDLE')+'  '+j+p+(m.hand?'  hand '+m.hand:'');}
 wsUrlEl.value=bridge.url;
 wsBtn.addEventListener('click',()=>{audio();bridge.want?bridge.disconnect():bridge.connect(wsUrlEl.value);});
 wsUrlEl.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();bridge.connect(wsUrlEl.value);}});
@@ -693,9 +700,9 @@ function clawCmd(close){
 /* ---------- manual jog: D-pad = X/Y on the screen plane, Z buttons = claw up/down ---------- */
 let jog=null,manual=false,zFrom=0,jogSent=true;   // jog={dx,dy,dz}
 const JOG_V=46,Z_V=22;
-function jogStart(dx,dy,dz){if(busy||calibMode){sfx.buzz();return;}jog={dx,dy,dz};manual=true;jogSent=false;
+function jogStart(dx,dy,dz){if(busy||calibMode){sfx.buzz();return;}jog={dx,dy,dz};manual=true;jogSent=false;bridge.send({op:'jog_start',dx,dy,dz});
   say(dz?(dz>0?'Z DOWN':'Z UP'):'JOG',dz?(dz>0?'Z axis: down':'Z axis: up'):'Jogging the arm');}
-function jogStop(){if(!jog)return;jog=null;if(!jogSent){jogSent=true;const e=clawPos(),m=screen2arm(e.x,e.y+GRAB_OFF-12);
+function jogStop(){if(!jog)return;jog=null;if(!jogSent){bridge.send({op:'jog_stop'});jogSent=true;const e=clawPos(),m=screen2arm(e.x,e.y+GRAB_OFF-12);
   bridge.send({op:'jog',x_mm:m.x,y_mm:m.y,z_mm:Math.round(-arm.z*Z_MM),joints:joints()});}}
 function jogStep(dt){
   if(!jog||busy)return;

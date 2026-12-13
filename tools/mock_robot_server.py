@@ -14,7 +14,7 @@ import json
 
 import websockets
 
-KNOWN = {"hello", "pick", "movej", "movel", "gripper", "jog", "home", "stop",
+KNOWN = {"hello", "pick", "movej", "movel", "gripper", "jog", "jog_start", "jog_stop", "home", "stop",
          "delivered", "reset", "detect", "detections", "calibration"}
 
 
