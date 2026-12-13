@@ -38,6 +38,14 @@ button:active{transform:translate(2px,2px)}
 .log h2{margin:0 0 6px;font-size:14px;font-weight:400;color:#bcbcbc}
 .log ol{margin:0;padding:0;list-style:none;max-height:9.5em;overflow:auto;font-family:ui-monospace,monospace}
 .log li{white-space:pre-wrap;overflow-wrap:anywhere}
+.log li.rx{color:#6888fc}.log li.err{color:#f83800}.log li.sys{color:#9c9c9c}
+.conn{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:0 0 8px;color:#e8e8e8}
+.conn label{color:#bcbcbc;font-size:12px}
+.conn input{flex:1;min-width:12em;font:13px ui-monospace,monospace;background:#191919;color:#f8f8f8;border:1px solid #5c5c5c;padding:4px 6px}
+.conn .pill{min-height:34px;font-size:12px;background:#1c1c1c;color:#e8e8e8}
+.conn b{font-weight:400;font-family:ui-monospace,monospace;min-width:8ch}
+.lamp{width:10px;height:10px;border-radius:50%;background:#7c7c7c;box-shadow:0 0 0 2px #000}
+.lamp.on{background:#58d854}.lamp.wait{background:#f8b800}.lamp.off{background:#f83800}
 /* retro game-controller style pad (cream/red body, gold faceplate) */
 .pad{background:#e8dcc0;border:4px solid #000;border-radius:14px;padding:12px;box-shadow:inset 0 -6px 0 #b8a888,6px 6px 0 #000}
 .face{display:grid;grid-template-columns:auto auto 1fr auto;grid-template-areas:'brand brand brand brand' 'move z sys acts';align-items:center;gap:10px;background:#8c1c1c;border:3px solid #000;border-radius:8px;padding:14px;
@@ -141,7 +149,14 @@ button:active{transform:translate(2px,2px)}
 <table><thead><tr><th>Point</th><th>Screen x</th><th>Screen y</th><th>Arm X mm</th><th>Arm Y mm</th></tr></thead><tbody id="calRows"></tbody></table>
 <div class="row"><button class="pill" data-act="calApply">APPLY</button><button class="pill" data-act="calDefault">DEFAULT</button><button class="pill" data-act="calClose">CLOSE</button><span id="calOut"></span></div></section>
 <p class="hint">Keys: arrows jog X/Y / Q Z-up / E Z-down / Enter catch / A AI / G grab / O release / H home / S stop / R reset</p>
-<section class="log"><h2>Robot commands sent (mock)</h2><ol id="log"></ol></section>
+<section class="log" aria-label="Robot connection">
+  <div class="conn">
+    <span class="lamp" id="wsLamp" aria-hidden="true"></span><b id="wsState">MOCK</b>
+    <label for="wsUrl">Robot WebSocket</label><input id="wsUrl" type="text" spellcheck="false" autocomplete="off" value="ws://localhost:8765">
+    <button class="pill" id="wsBtn" type="button">CONNECT</button>
+  </div>
+  <h2 id="logTitle">Robot commands (mock: not connected)</h2><ol id="log"></ol>
+</section>
 </main>
 <script>
 {
@@ -490,14 +505,56 @@ const sfx={
   motor:()=>tone(60+Math.random()*25,.05,'square',.02)
 };
 
-/* ---------- robot bridge (mock: replace with WebSocket/HTTP later) ---------- */
-const logEl=document.getElementById('log');
-const bridge={send(cmd){
-  const t=new Date(),ts=[t.getHours(),t.getMinutes(),t.getSeconds()].map(n=>String(n).padStart(2,'0')).join(':');
-  const li=document.createElement('li');li.textContent=ts+'  '+JSON.stringify(cmd);logEl.prepend(li);
-  while(logEl.children.length>30)logEl.lastChild.remove();
-  console.log('[RobotBridge]',cmd);
-}};
+/* ---------- robot bridge: WebSocket to the real robot (falls back to mock logging when not connected) ----------
+   Every command goes out as one JSON text frame: {"id":N,"ts":<ms>,"op":"...",...}.
+   The robot may answer with JSON frames, e.g. {"op":"ack","id":N}, {"op":"error","id":N,"message":"..."},
+   {"op":"estop"} (robot-side emergency stop) or {"op":"state","joints":[j1..j6]} (shown in the log only). */
+const logEl=document.getElementById('log'),wsUrlEl=document.getElementById('wsUrl'),wsBtn=document.getElementById('wsBtn'),
+  wsStateEl=document.getElementById('wsState'),wsLamp=document.getElementById('wsLamp'),logTitle=document.getElementById('logTitle');
+function logLine(text,cls){const t=new Date(),ts=[t.getHours(),t.getMinutes(),t.getSeconds()].map(n=>String(n).padStart(2,'0')).join(':');
+  const li=document.createElement('li');li.textContent=ts+'  '+text;if(cls)li.className=cls;logEl.prepend(li);while(logEl.children.length>40)logEl.lastChild.remove();}
+const bridge={
+  ws:null,want:false,retry:0,timer:null,seq:0,
+  url:(()=>{const q=new URLSearchParams(location.search).get('ws');return q||localStorage.getItem('robotWs')||'ws://localhost:8765';})(),
+  get online(){return !!this.ws&&this.ws.readyState===1;},
+  setState(st,cls){wsStateEl.textContent=st;wsLamp.className='lamp '+(cls||'');
+    wsBtn.textContent=this.want?'DISCONNECT':'CONNECT';
+    logTitle.textContent=this.online?'Robot commands (live: '+this.url+')':'Robot commands (mock: not connected)';},
+  connect(url){
+    if(url)this.url=url.trim();localStorage.setItem('robotWs',this.url);this.want=true;clearTimeout(this.timer);
+    if(this.ws){this.ws.onclose=null;this.ws.close();this.ws=null;}
+    let ws;try{ws=new WebSocket(this.url);}catch(e){logLine('connect failed: '+e.message,'err');this.want=false;this.setState('ERROR','off');return;}
+    this.ws=ws;this.setState('CONNECTING','wait');logLine('connecting to '+this.url,'sys');
+    ws.onopen=()=>{this.retry=0;this.setState('ONLINE','on');logLine('connected','sys');
+      this.send({op:'hello',app:'2000man-powers',protocol:1,joints:joints()});};
+    ws.onmessage=e=>this.receive(e.data);
+    ws.onerror=()=>{};   // details come with onclose
+    ws.onclose=e=>{this.ws=null;
+      if(!this.want){this.setState('MOCK','');logLine('disconnected','sys');return;}
+      const wait=Math.min(10,2**this.retry++);this.setState('RETRY '+wait+'S','off');
+      logLine('connection closed (code '+e.code+'), retrying in '+wait+' s','err');
+      this.timer=setTimeout(()=>this.connect(),wait*1000);};
+  },
+  disconnect(){this.want=false;clearTimeout(this.timer);if(this.ws){this.ws.close(1000,'bye');}else this.setState('MOCK','');},
+  send(cmd){
+    const msg={id:++this.seq,ts:Date.now(),...cmd},txt=JSON.stringify(msg);
+    if(this.online){this.ws.send(txt);logLine('> '+JSON.stringify(cmd));}
+    else logLine('(mock) '+JSON.stringify(cmd));
+    console.log('[RobotBridge]',msg);return msg.id;
+  },
+  receive(data){
+    let m;try{m=JSON.parse(data);}catch(e){logLine('< '+data,'rx');return;}
+    if(m.op==='ack')return;                     // quiet: acks only confirm delivery
+    logLine('< '+JSON.stringify(m),m.op==='error'||m.op==='estop'?'err':'rx');
+    if(m.op==='error'){sfx.buzz();say('ROBOT ERROR','Robot error: '+(m.message||'unknown'));}
+    else if(m.op==='estop'){stopCmd(true);}
+  }
+};
+wsUrlEl.value=bridge.url;
+wsBtn.addEventListener('click',()=>{audio();bridge.want?bridge.disconnect():bridge.connect(wsUrlEl.value);});
+wsUrlEl.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();bridge.connect(wsUrlEl.value);}});
+bridge.setState('MOCK','');
+if(new URLSearchParams(location.search).has('ws'))setTimeout(()=>bridge.connect(),0);   // ?ws=ws://host:port connects on load
 
 /* ---------- joint readout ---------- */
 const JN=['J1','J2','J3','J4','J5','J6'];
@@ -657,8 +714,8 @@ function homeCmd(){
   manual=false;jog=null;
   run([S.wait(.3,{start:()=>{zFrom=arm.z;},upd:t=>{arm.z=zFrom*(1-t);}}),S.angle(REST,1,ease.io3,{open:.15,j6:0}),S.wait(.05,{end:()=>{busy=false;target=null;idleSay();}})]);
 }
-function stopCmd(){
-  bridge.send({op:'stop'});sfx.buzz();shake=.15;
+function stopCmd(fromRobot){
+  if(!fromRobot)bridge.send({op:'stop'});sfx.buzz();shake=.15;
   if(!busy){say('STOP','Stopped');return;}
   seq=null;ai=null;stopped=true;say('STOPPED - PRESS HOME','Emergency stop: press HOME');
 }
