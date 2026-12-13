@@ -1,4 +1,4 @@
-# 2000万パワーズ (20 Million Powers)
+# 20 Million Powers
 
 An 8-bit, NES-style pixel-art control screen for a 6-axis robot arm. It is a single file with no dependencies: open `index.html` in a browser.
 
