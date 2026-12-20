@@ -9,8 +9,9 @@ settings, kinematics and hand-eye calibration in data/arm.json behave the same.
 Setup
   1. Copy this file into the uroarm folder (next to arm.py, servo.py, kinematics.py).
   2. pip install websockets
-  3. python uroarm_server.py              (opens the "camera" window like arm.py;
-                                          --no-window: no window, --no-camera: no camera / AI)
+  3. python uroarm_server.py              (the camera image is shown in the web GUI;
+                                          --window: also open arm.py's "camera" window,
+                                          --no-camera: no camera / AI)
   4. Open the web GUI and press CONNECT (ws://localhost:8765), or open it with
      ?ws=ws://<robot-pc>:8765
 
@@ -32,9 +33,11 @@ Messages to the GUI
   error {id, message}            a command could not be done
   state {joints, pose, moving, task, hand[, tcp_height]}   5 times a second
   detections {results:[{scr, pos_mm}]}       answer to detect
+  frame {jpeg, w, h}             camera image (base64 JPEG, about 10 per second)
   done {task}                    a motion task finished (ready, grab, hand, adjust_xy, ...)
 """
 import argparse
+import base64
 import asyncio
 import json
 import math
@@ -56,6 +59,7 @@ from kinematics import forward_kinematics, inverse_kinematics
 JOG_SPEED = 40.0   # mm/s of the TCP while a D-pad / Z button is held
 TICK = 0.005       # seconds between motion steps (arm.py polls its window with timeout=1 ms)
 STATE_EVERY = 0.2  # seconds between state messages
+FRAME_W = 480      # width of the camera image sent to the GUI
 
 # GUI D-pad / Z direction -> uroarm TCP axes (x: reach forward, y: sideways, z: up).
 # Flip a sign here if a button moves the arm the wrong way on your setup.
@@ -67,7 +71,7 @@ JOG_MAP = {
 
 
 class Robot:
-    def __init__(self, use_camera, show_window=True):
+    def __init__(self, use_camera, show_window=False):
         self.params = read_params()
         arm.params = self.params          # arm.py functions read these module globals
         arm.is_moving = False
@@ -100,6 +104,8 @@ class Robot:
         self.hand = None
         self.work = None                  # last AI detection: (scr_x, scr_y, arm_x, arm_y, arm_z)
         self.last_frame = 0.0
+        self.jpeg = None                  # latest camera image for the GUI, sent by run()
+        self.sending = None               # frame broadcast in progress (skip frames for slow clients)
         self.clients = set()
 
     # ---- motion loop: same idea as arm.py's while-loop, one generator step per tick ----
@@ -128,6 +134,9 @@ class Robot:
                     await self.broadcast({"op": "error", "message": f"{task}: {e}"})
             if self.use_camera:
                 self.camera_tick()
+                if self.jpeg is not None and (self.sending is None or self.sending.done()):
+                    self.sending = asyncio.ensure_future(self.broadcast(self.jpeg))
+                self.jpeg = None
             now = time.time()
             if now - last_state >= STATE_EVERY:
                 last_state = now
@@ -176,6 +185,13 @@ class Robot:
             if not np.isnan(cx):
                 cv2.circle(frame, (int(cx), int(cy)), 20, (255, 0, 0), -1)
         arm.frame = frame
+        if self.clients:                  # camera image for the web GUI
+            h, w = frame.shape[:2]
+            small = frame if w <= FRAME_W else cv2.resize(frame, (FRAME_W, round(h * FRAME_W / w)))
+            ok, buf = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 70])
+            if ok:
+                self.jpeg = {"op": "frame", "jpeg": base64.b64encode(buf.tobytes()).decode("ascii"),
+                             "w": int(w), "h": int(h)}
         if self.show_window:
             h = frame.shape[0]
             cv2.imshow("camera", frame if h <= 720 else cv2.resize(frame, (720, 720)))
@@ -343,9 +359,9 @@ def main():
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--no-camera", action="store_true", help="run without camera and AI")
-    ap.add_argument("--no-window", action="store_true", help="use the camera but do not open its window")
+    ap.add_argument("--window", action="store_true", help="also open arm.py's OpenCV \"camera\" window")
     a = ap.parse_args()
-    robot = Robot(use_camera=not a.no_camera, show_window=not a.no_window)
+    robot = Robot(use_camera=not a.no_camera, show_window=a.window)
     try:
         asyncio.run(serve(robot, a.host, a.port))
     except KeyboardInterrupt:

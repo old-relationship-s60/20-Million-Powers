@@ -36,7 +36,7 @@ button:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
 button:active{transform:translate(2px,2px)}
 .log{background:#000;border:4px solid #3c3c3c;padding:10px 14px;font-size:13px;color:#58d854}
 .log h2{margin:0 0 6px;font-size:14px;font-weight:400;color:#bcbcbc}
-.log ol{margin:0;padding:0;list-style:none;max-height:9.5em;overflow:auto;font-family:ui-monospace,monospace}
+.log ol{text-align:left;margin:0;padding:0;list-style:none;max-height:9.5em;overflow:auto;font-family:ui-monospace,monospace}
 .log li{white-space:pre-wrap;overflow-wrap:anywhere}
 .log li.rx{color:#6888fc}.log li.err{color:#f83800}.log li.sys{color:#9c9c9c}
 .conn{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:0 0 8px;color:#e8e8e8}
@@ -64,7 +64,7 @@ button:active{transform:translate(2px,2px)}
 .zr{grid-area:z;display:grid;justify-items:center;gap:4px;background:#3a0c0c;border:3px solid #000;border-radius:14px;padding:6px}
 .zr span{font-size:11px;color:#f8d878}
 .zb{min-width:52px;min-height:40px;background:#1c1c1c;color:#e8e8e8;border:3px solid #000;border-radius:10px;font-size:13px;touch-action:none;box-shadow:inset 0 -3px 0 #000}
-.sys{grid-area:sys;justify-self:center;display:grid;gap:6px;justify-items:center}
+.pad .sys{grid-area:sys;justify-self:center;display:grid;gap:6px;justify-items:center}
 .brand{grid-area:brand;justify-self:center;margin:-4px 0 0;font-size:12px;letter-spacing:.12em;color:#f8d878}
 .groove{display:grid;grid-template-columns:repeat(2,auto);gap:8px;background:#3a0c0c;border:3px solid #000;border-radius:10px;padding:8px}
 .sk,.rb{display:grid;justify-items:center;gap:3px}
@@ -92,27 +92,57 @@ button:active{transform:translate(2px,2px)}
 .calib .pill{min-height:36px}
 #calOut{color:#58d854;font-family:ui-monospace,monospace}
 .hint{margin:0;font-size:13px;color:#bcbcbc;text-align:center}
-@media (max-width:819px){.face{grid-template-columns:auto auto auto;grid-template-areas:'brand brand brand' 'move z acts' 'sys sys sys';justify-content:space-between;gap:12px 8px;padding:12px}
+@container pad (max-width:745px){.face{grid-template-columns:auto auto auto;grid-template-areas:'brand brand brand' 'move z acts' 'sys sys sys';justify-content:space-between;gap:12px 8px;padding:12px}
   .sk .pill{min-width:70px}.groove{grid-template-columns:repeat(4,auto)}
   .dpad{grid-template-columns:repeat(3,50px);grid-template-rows:repeat(3,50px)}.dp{width:50px;height:50px}
   .zb{min-width:44px}.rnd{width:40px;height:40px}.rb.big .rnd{width:44px;height:44px}.acts{padding:8px 10px;gap:0 4px;grid-template-rows:repeat(4,36px)}}
-@media (max-width:440px){.groove{grid-template-columns:repeat(2,auto)}
+@container pad (max-width:408px){.groove{grid-template-columns:repeat(2,auto)}
   .face{gap:10px 4px;padding:10px 6px}.dpad{grid-template-columns:repeat(3,37px);grid-template-rows:repeat(3,37px);padding:4px}.dp{width:37px;height:37px}.dp::after{border-width:8px}
   .zr{padding:3px}.zb{min-width:36px;min-height:40px;font-size:12px}.rnd{width:34px;height:34px}.rb.big .rnd{width:38px;height:38px;font-size:14px}
   .acts{padding:6px 4px;gap:0 2px;grid-template-rows:repeat(4,32px)}.rb span{font-size:9px}}
-@media (max-width:400px){.face{padding:10px 4px;gap:10px 2px}.dpad{grid-template-columns:repeat(3,34px);grid-template-rows:repeat(3,34px);padding:3px}.dp{width:34px;height:34px}
+@container pad (max-width:368px){.face{padding:10px 4px;gap:10px 2px}.dpad{grid-template-columns:repeat(3,34px);grid-template-rows:repeat(3,34px);padding:3px}.dp{width:34px;height:34px}
   .zb{min-width:32px;font-size:11px;padding:0 2px}.acts{padding:4px 4px;gap:0 2px}.rnd{width:36px;height:36px;min-width:0;min-height:0}.rb span{font-size:8px;letter-spacing:0}}
+.pad{container:pad/inline-size}
+.colL,.colR{display:grid;gap:14px;align-content:start}
+/* camera panel */
+.cam{background:#000;border:4px solid #3c3c3c;padding:6px 8px 8px;display:flex;flex-direction:column;gap:6px}
+.camhead{display:flex;align-items:center;gap:8px;font-size:13px;color:#bcbcbc}
+.camhead b{font-weight:400;color:#f8d878;letter-spacing:.08em}
+.camhead #camInfo{margin-left:auto;font-family:ui-monospace,monospace;font-size:12px}
+.cambox{display:grid;place-items:center}
+.camview{position:relative;width:100%;aspect-ratio:1;background:#101010;border:3px solid #000;box-shadow:0 0 0 2px #3c3c3c;overflow:hidden}
+.camview img,.camview canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block}
+.camview canvas{image-rendering:pixelated}
+.camview img[hidden],.camview canvas[hidden],.nosig[hidden]{display:none}
+.nosig{position:absolute;inset:0;margin:auto;height:max-content;width:max-content;padding:8px 16px;background:#000;border:3px solid #f8f8f8;text-align:center;font-size:clamp(16px,3vw,28px);color:#f8f8f8;text-shadow:3px 3px 0 #000;letter-spacing:.1em}
+.nosig small{display:block;font-size:12px;color:#bcbcbc;letter-spacing:.06em}
+/* laptop: two columns that fit the window (left: game + controller, right: camera, chart, connection + log) */
+@media (min-width:1000px) and (min-height:560px){
+  body{height:100vh;overflow:hidden}
+  main{width:100%;max-width:1680px;height:100vh;padding:8px 16px 12px;grid-template-columns:minmax(0,800px) minmax(380px,1fr);grid-template-rows:auto minmax(0,1fr);gap:6px 16px}
+  h1{grid-column:1/-1;font-size:44px;text-shadow:4px 4px 0 #881400}
+  .colL,.colR{display:flex;flex-direction:column;gap:8px;min-height:0;overflow:auto}
+  .colL>*{flex:none}
+  /* the game is the main view: it takes the controller's width and all the height left, and widens its scene (setGameWidth) */
+  .colL>.tvbox{flex:1 1 0;min-height:220px;display:flex}
+  .tvbox .tv{flex:1;display:flex;flex-direction:column;box-shadow:4px 4px 0 #000}
+  .tvbox .screen{flex:1;min-height:0}
+  #screen{width:100%;height:100%;aspect-ratio:auto;object-fit:contain}
+  .cam{flex:1 1 0;min-height:220px}
+  .cambox{flex:1;min-height:0;container-type:size}
+  .camview{width:min(100cqw,100cqh)}
+  .log{flex:none}
+  .log ol{height:7.5em;max-height:none}
+  .hint{font-size:12px}
+}
 </style>
 </head>
 <body>
 <main>
 <h1>2000万パワーズ</h1>
-<div class="tv"><div class="screen"><canvas id="screen" width="256" height="240" aria-label="Game screen: 6-axis robot arm and 3x3 figures"></canvas></div></div>
+<div class="colL">
+<div class="tvbox"><div class="tv"><div class="screen"><canvas id="screen" width="256" height="240" aria-label="Game screen: 6-axis robot arm and 3x3 figures"></canvas></div></div></div>
 <p id="info">Tap a figure to catch it</p>
-<section class="jchart" aria-label="Joint angle chart">
-  <div class="legend" id="legend"></div>
-  <div class="plot" style="flex:1;min-width:0"><canvas id="jc"></canvas><div class="tip" id="tip" hidden></div></div>
-</section>
 <div class="pad" role="group" aria-label="Controller">
   <div class="face">
     <p class="brand">ARM CONTROLLER</p>
@@ -150,6 +180,16 @@ button:active{transform:translate(2px,2px)}
 <table><thead><tr><th>Point</th><th>Screen x</th><th>Screen y</th><th>Arm X mm</th><th>Arm Y mm</th></tr></thead><tbody id="calRows"></tbody></table>
 <div class="row"><button class="pill" data-act="calApply">APPLY</button><button class="pill" data-act="calDefault">DEFAULT</button><button class="pill" data-act="calClose">CLOSE</button><span id="calOut"></span></div></section>
 <p class="hint">Keys: arrows jog X/Y / Q Z-up / E Z-down / Enter catch / A AI / G grab / O release / H home / S stop / R reset</p>
+</div>
+<div class="colR">
+<section class="cam" aria-label="Robot camera">
+  <div class="camhead"><span class="lamp" id="camLamp" aria-hidden="true"></span><b>CAMERA</b><span id="camInfo">NO SIGNAL</span></div>
+  <div class="cambox"><div class="camview"><img id="camImg" alt="Live image from the robot camera" hidden><canvas id="camNoise" width="112" height="112" aria-hidden="true"></canvas><p class="nosig" id="camMsg">NO SIGNAL<small>CONNECT TO THE ROBOT</small></p></div></div>
+</section>
+<section class="jchart" aria-label="Joint angle chart">
+  <div class="legend" id="legend"></div>
+  <div class="plot" style="flex:1;min-width:0"><canvas id="jc"></canvas><div class="tip" id="tip" hidden></div></div>
+</section>
 <section class="log" aria-label="Robot connection">
   <div class="conn">
     <span class="lamp" id="wsLamp" aria-hidden="true"></span><b id="wsState">MOCK</b>
@@ -159,11 +199,13 @@ button:active{transform:translate(2px,2px)}
   <p class="rstate" id="rState" hidden></p>
   <h2 id="logTitle">Robot commands (mock: not connected)</h2><ol id="log"></ol>
 </section>
+</div>
 </main>
 <script>
 {
 'use strict';
-const W=256,H=240,D=Math.PI/180,OXW=0;
+// W: screen width in game pixels. 256 normally; wider on a laptop, where the scene is centred (OXW) and the background extends
+let W=256,OXW=0;const H=240,D=Math.PI/180;
 const cv=document.getElementById('screen');
 let ctx=cv.getContext('2d');
 ctx.imageSmoothingEnabled=false;
@@ -211,7 +253,7 @@ function pixelate(src){
     for(const[dx,dy]of[[1,0],[-1,0],[0,1],[0,-1]]){const X=x+dx,Y=y+dy;if(X>=0&&Y>=0&&X<w&&Y<h&&o2[Y*w+X]===BLK){lp[y*w+x]=RIM;break;}}}
   lc.putImageData(li,0,0);return PX.lo;
 }
-function drawPixelated(c,fn){const hc=PX.hi.getContext('2d');hc.setTransform(1,0,0,1,0,0);hc.clearRect(0,0,W,H);const keep=ctx;ctx=hc;try{fn(hc);}finally{ctx=keep;}
+function drawPixelated(c,fn){const hc=PX.hi.getContext('2d');hc.setTransform(1,0,0,1,0,0);hc.clearRect(0,0,W,H);hc.setTransform(c.getTransform());const keep=ctx;ctx=hc;try{fn(hc);}finally{ctx=keep;}
   c.save();c.setTransform(1,0,0,1,0,0);c.imageSmoothingEnabled=false;c.drawImage(pixelate(PX.hi),0,0,W,H);c.restore();}
 const hex=c=>{const n=parseInt(c.slice(1),16);return[n>>16,n>>8&255,n&255];};
 
@@ -380,17 +422,18 @@ const screen2arm=(x,y)=>({x:Math.round(CALM.x[0]*x+CALM.x[1]*y+CALM.x[2]),y:Math
 const worldOf=f=>({...screen2arm(f.x,f.g-12),z:(2-f.r)*45});
 
 /* ---------- static background ---------- */
-const bg=document.createElement('canvas');bg.width=W;bg.height=H;const WL=-OXW;
-(function paintBg(){
+const bg=document.createElement('canvas');let WL=0;
+function paintBg(){
+  bg.width=W;bg.height=H;WL=-OXW;const XL=WL-32-(OXW%32?32-OXW%32:0),XR=W-OXW;
   const b=bg.getContext('2d');
   b.fillStyle=K;b.fillRect(0,0,W,H);b.translate(OXW,0);
   // wall
   b.fillStyle='#1A1032';b.fillRect(WL,14,W,133);
-  for(let x=-32;x<W;x+=32){b.fillStyle='#0E0820';b.fillRect(x,14,1,133);b.fillStyle='#2A1F5A';b.fillRect(x+1,14,1,133);}
+  for(let x=XL;x<XR;x+=32){b.fillStyle='#0E0820';b.fillRect(x,14,1,133);b.fillStyle='#2A1F5A';b.fillRect(x+1,14,1,133);}
   for(const y of[60,100]){b.fillStyle='#0E0820';b.fillRect(WL,y,W,1);b.fillStyle='#2A1F5A';b.fillRect(WL,y+1,W,1);}
-  for(let x=-32;x<W;x+=32)for(const y of[17,57,64,97,104]){b.fillStyle='#4A3F8A';b.fillRect(x+4,y,2,2);b.fillRect(x+26,y,2,2);}
+  for(let x=XL;x<XR;x+=32)for(const y of[17,57,64,97,104]){b.fillStyle='#4A3F8A';b.fillRect(x+4,y,2,2);b.fillRect(x+26,y,2,2);}
   b.fillStyle=K;b.fillRect(WL,44,W,6);b.fillStyle=G1;b.fillRect(WL,45,W,4);b.fillStyle=G2;b.fillRect(WL,45,W,1);
-  for(let x=20;x<W;x+=56){b.fillStyle=K;b.fillRect(x,43,6,8);b.fillStyle=G0;b.fillRect(x+1,44,4,6);}
+  for(let x=20-56*Math.ceil(OXW/56);x<XR;x+=56){b.fillStyle=K;b.fillRect(x,43,6,8);b.fillStyle=G0;b.fillRect(x+1,44,4,6);}
   b.fillStyle='#0E0820';b.fillRect(WL,143,W,4);
   // stepped shelf (back to front)
   ROWS.forEach((r,ri)=>{
@@ -424,7 +467,14 @@ const bg=document.createElement('canvas');bg.width=W;bg.height=H;const WL=-OXW;
   ellipse(b,228,208,28,4,'#001C20');
   b.fillStyle=K;b.fillRect(202,149,53,16);b.fillStyle=G2;b.fillRect(203,150,51,14);b.fillStyle=WH;b.fillRect(203,150,51,1);
   b.fillStyle=K;b.fillRect(207,153,43,8);b.fillStyle='#1C1C1C';b.fillRect(208,159,41,2);
-})();
+}
+paintBg();
+// widen the game screen (laptop layout): the scene stays centred and only the background grows
+function setGameWidth(w){
+  w=Math.max(256,Math.min(1024,Math.round(w/4)*4));if(w===W)return;
+  W=w;OXW=(W-256)/2;cv.width=W;ctx.imageSmoothingEnabled=false;
+  PX.hi.width=W;PX.lo.width=W/2;paintBg();
+}
 function drawChuteFront(){
   ctx.fillStyle=K;ctx.fillRect(202,163,53,44);
   ctx.fillStyle=YEL;ctx.fillRect(203,164,51,42);
@@ -546,6 +596,7 @@ const bridge={
   },
   receive(data){
     let m;try{m=JSON.parse(data);}catch(e){logLine('< '+data,'rx');return;}
+    if(m.op==='frame'){showCamFrame(m);return;}  // camera image (~10 fps): drawn in the camera panel, never logged
     if(m.op==='ack')return;                     // quiet: acks only confirm delivery
     if(m.op==='state'){showRobotState(m);return;}   // periodic (5 Hz): shown in the panel, not the log
     logLine('< '+JSON.stringify(m),m.op==='error'||m.op==='estop'?'err':'rx');
@@ -556,8 +607,37 @@ const bridge={
 };
 const rState=document.getElementById('rState');
 function showRobotState(m){   // real robot state reported by the server
+  camErr=m.camera_error||null;
   const j=(m.joints||[]).map((v,i)=>'J'+(i+1)+' '+(+v).toFixed(0)).join(' '),p=m.pose?'  TCP '+m.pose.map(v=>(+v).toFixed(0)).join(', ')+' mm':'';
   rState.hidden=false;rState.textContent='ROBOT '+(m.moving?'MOVING ('+(m.task||'')+')':'IDLE')+'  '+j+p+(m.hand?'  hand '+m.hand:'')+(m.tcp_height!=null?'  height '+m.tcp_height+' mm':'')+(m.camera_error?'  CAMERA ERROR: '+m.camera_error:'');}
+/* ---------- camera panel: JPEG frames from the robot server ({op:'frame', jpeg:<base64>, w, h}) ---------- */
+const camImg=document.getElementById('camImg'),camNoise=document.getElementById('camNoise'),camMsg=document.getElementById('camMsg'),
+  camInfo=document.getElementById('camInfo'),camLamp=document.getElementById('camLamp'),cnx=camNoise.getContext('2d');
+let camLast=0,camCount=0,camFps=0,camFpsT=0,camErr=null;
+function showCamFrame(m){camImg.src='data:image/jpeg;base64,'+m.jpeg;camLast=performance.now();camCount++;camW=m.w;camH=m.h;}
+let camW=0,camH=0,camBars=false;
+// colour bars like a TV station's test card after broadcast hours (7 bars, a reversed strip, then the bottom row)
+function drawColorBars(){
+  const n=112,bw=n/7,f=(c,x,y,w,h)=>{cnx.fillStyle=c;cnx.fillRect(x,y,w,h);};
+  ['#c0c0c0','#c0c000','#00c0c0','#00c000','#c000c0','#c00000','#0000c0'].forEach((c,i)=>f(c,i*bw,0,bw,74));
+  ['#0000c0','#131313','#c000c0','#131313','#00c0c0','#131313','#c0c0c0'].forEach((c,i)=>f(c,i*bw,74,bw,9));
+  const b=n*5/28;[['#00214c',b],['#ffffff',b],['#32006a',b],['#131313',n-3*b-3*bw/3-bw],['#090909',bw/3],['#131313',bw/3],['#1d1d1d',bw/3],['#131313',bw]]
+    .reduce((x,[c,w])=>(f(c,x,83,w,29),x+w),0);
+  camBars=true;
+}
+function camTick(now){
+  const live=bridge.online&&now-camLast<2000;
+  if(now-camFpsT>1000){camFps=camCount;camCount=0;camFpsT=now;}
+  camImg.hidden=!live;camNoise.hidden=live;camMsg.hidden=live;camLamp.className='lamp '+(live?'on':bridge.online?'wait':'');
+  camInfo.textContent=live?camW+'x'+camH+' '+camFps+' FPS':bridge.online?(camErr?'CAMERA ERROR':'WAITING'):'NO SIGNAL';
+  if(!live){   // "off the air" colour-bar test pattern
+    camMsg.firstChild.textContent=bridge.online?(camErr?'CAMERA ERROR':'WAITING FOR CAMERA'):'NO SIGNAL';
+    camMsg.lastChild.textContent=bridge.online?(camErr||'START uroarm_server.py WITH THE CAMERA'):'CONNECT TO THE ROBOT';
+    if(!camBars)drawColorBars();
+  }
+  requestAnimationFrame(camTick);
+}
+requestAnimationFrame(camTick);
 wsUrlEl.value=bridge.url;
 wsBtn.addEventListener('click',()=>{audio();bridge.want?bridge.disconnect():bridge.connect(wsUrlEl.value);});
 wsUrlEl.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();bridge.connect(wsUrlEl.value);}});
@@ -840,7 +920,7 @@ function drawOverlays(){
       ctx.fillStyle=col;ctx.fillRect(p.sx-5,p.sy,11,1);ctx.fillRect(p.sx,p.sy-5,1,11);textS(ctx,'P'+(i+1),p.sx+4,p.sy-10,col);});
     textS(ctx,'CALIB TAP P'+(calNext+1),6,22,'#F8B800');}
   if(probe){const x=Math.round(probe.x),y=Math.round(probe.y);ctx.fillStyle='#58D854';ctx.fillRect(x-4,y,9,1);ctx.fillRect(x,y-4,1,9);
-    const lab='X'+probe.m.x+' Y'+probe.m.y,tx=Math.min(W-tw(lab)-4,x+5);textS(ctx,lab,tx,y-9,'#58D854');}
+    const lab='X'+probe.m.x+' Y'+probe.m.y,tx=Math.min(W-OXW-tw(lab)-4,x+5);textS(ctx,lab,tx,y-9,'#58D854');}
 }
 function render(){
   ctx.setTransform(1,0,0,1,0,0);
@@ -849,7 +929,7 @@ function render(){
   ctx.setTransform(1,0,0,1,OXW+sx,sy);
   ctx.drawImage(bg,-OXW,0);
   const lampOn=busy?(Math.floor(clock*6)%2===0):true;
-  for(const lx of[14,242]){disc(ctx,lx,28,4,K);disc(ctx,lx,28,3,lampOn?(busy?'#F83800':'#58D854'):'#503000');if(lampOn)ctx.fillStyle=WH,ctx.fillRect(lx-1,26,1,1);}
+  for(const lx of[14-OXW,W-OXW-14]){disc(ctx,lx,28,4,K);disc(ctx,lx,28,3,lampOn?(busy?'#F83800':'#58D854'):'#503000');if(lampOn)ctx.fillStyle=WH,ctx.fillRect(lx-1,26,1,1);}
   // shelf figures, back row first
   figs.forEach(f=>{
     if(f.state!=='shelf')return;
@@ -875,14 +955,18 @@ function render(){
   ctx.setTransform(1,0,0,1,0,0);
   ctx.fillStyle=K;ctx.fillRect(0,0,W,14);ctx.fillRect(0,226,W,14);
   text(ctx,'6-AXIS ARM',5,5,WH);
-  text(ctx,'GET',146,5,YEL);
-  figs.forEach((f,i)=>{const x=162+i*10,y=4;if(got.includes(f))mini(ctx,f.s,f.c,x,y);else{ctx.fillStyle=G0;ctx.fillRect(x,y,7,6);ctx.fillStyle=K;ctx.fillRect(x+1,y+1,5,4);}});
+  text(ctx,'GET',W-110,5,YEL);
+  figs.forEach((f,i)=>{const x=W-94+i*10,y=4;if(got.includes(f))mini(ctx,f.s,f.c,x,y);else{ctx.fillStyle=G0;ctx.fillRect(x,y,7,6);ctx.fillStyle=K;ctx.fillRect(x+1,y+1,5,4);}});
   text(ctx,status,6,231,busy?YEL:WH);
   {const zl='Z '+(arm.z>.5?'-':'')+Math.round(arm.z*Z_MM)+'MM';text(ctx,zl,W-6-tw(zl),231,arm.z>.5?'#58D854':'#7C7C7C');}
 }
 
 /* ---------- input ---------- */
-function local(e){const r=cv.getBoundingClientRect();return{x:(e.clientX-r.left)/r.width*W-OXW,y:(e.clientY-r.top)/r.height*H};}
+function local(e){const r=cv.getBoundingClientRect(),k=Math.min(r.width/W,r.height/H),ox=(r.width-W*k)/2,oy=(r.height-H*k)/2;   // object-fit: contain
+  return{x:(e.clientX-r.left-ox)/k-OXW,y:(e.clientY-r.top-oy)/k};}
+// laptop layout: match the game's width in game pixels to the shape of its box
+const laptopMQ=matchMedia('(min-width:1000px) and (min-height:560px)');
+new ResizeObserver(()=>{const w=cv.clientWidth,h=cv.clientHeight;setGameWidth(laptopMQ.matches&&h>0?240*w/h:256);}).observe(cv);
 function hit(p){for(let i=figs.length-1;i>=0;i--){const f=figs[i];if(f.state==='shelf'&&Math.abs(p.x-f.x)<=20&&p.y>=f.g-27&&p.y<=f.g+4)return f;}return null;}
 cv.addEventListener('pointerdown',e=>{audio();const p=local(e);if(calibMode){calTap(p);return;}const f=hit(p);
   if(f&&ai&&ai.phase==='found'&&!busy){if(ai.dets.some(d=>d.f===f)){ai.best=f;sel=f.i;sfx.cursor();aiSay();}return;}   // tap a detection box to choose the GRAB target

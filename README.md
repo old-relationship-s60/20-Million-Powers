@@ -69,6 +69,7 @@ The robot can send these JSON frames back:
 | `error` (`id`, `message`) | Shown in red. The status line shows the message. |
 | `estop` | Robot-side emergency stop. The app stops like the STOP button. |
 | `state` (`joints`, `pose`, `moving`, `task`, `hand`) | Shown on the line above the log (real robot joints and TCP position). |
+| `frame` (`jpeg` base64, `w`, `h`) | Shown in the CAMERA panel. |
 | Anything else (e.g. `detections`, `done`) | Shown in the log in blue. |
 
 ## Using it as the GUI for uroarm
@@ -76,8 +77,8 @@ The robot can send these JSON frames back:
 
 1. Copy `tools/uroarm_server.py` into the uroarm folder, next to `arm.py`.
 2. `pip install websockets`
-3. Run `python uroarm_server.py`. Like `arm.py`, it opens a **camera** window. The window shows the TCP marker as a red dot and the AI target as a blue dot.
-   - `--no-window`: use the camera without the window.
+3. Run `python uroarm_server.py`. The camera image appears in the GUI's **CAMERA** panel (about 10 frames per second), with the TCP marker as a red dot and the AI target as a blue dot.
+   - `--window`: also open `arm.py`'s OpenCV camera window.
    - `--no-camera`: run without the camera and AI.
    - `--port`: change the port.
 4. Open this GUI and press **CONNECT** (`ws://localhost:8765`).
@@ -93,7 +94,7 @@ The robot can send these JSON frames back:
 | STOP | Stops the current motion at once |
 
 ### Notes
-- **Camera does not open:** the server prints `WARNING: camera N did not open`. Check `camera-index` in `data/arm.json`, and close `arm.py` or any other app that uses the camera. If the camera fails while the server runs, the GUI status line shows `CAMERA ERROR`.
+- **Camera does not open:** the server prints `WARNING: camera N did not open`. Check `camera-index` in `data/arm.json`, and close `arm.py` or any other app that uses the camera. If the camera fails while the server runs, the CAMERA panel and the status line show `CAMERA ERROR`.
 - **Hand-eye calibration (CALIB):**
   - While the GUI is connected, CALIB asks for confirmation, then runs Adjust XY on the robot.
   - The arm moves over 4 points twice. At each point it lowers itself until the ArUco markers measure the TCP at `PLACE_Z`.
