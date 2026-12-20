@@ -95,6 +95,7 @@ The robot can send these JSON frames back:
 
 ### Notes
 - **Camera does not open:** the server prints `WARNING: camera N did not open`. Check `camera-index` in `data/arm.json`, and close `arm.py` or any other app that uses the camera. If the camera fails while the server runs, the CAMERA panel and the status line show `CAMERA ERROR`.
+- **CAMERA panel says why there is no image:** `NO CAMERA STREAM` means the robot PC runs an older `uroarm_server.py` (copy the new one into the uroarm folder again). `CAMERA OFF` means the server was started with `--no-camera`. The server prints `camera: sending WxH images to the GUI` once images are going out; a marker or AI error is printed but does not stop the image.
 - **Hand-eye calibration (CALIB):**
   - While the GUI is connected, CALIB asks for confirmation, then runs Adjust XY on the robot.
   - The arm moves over 4 points twice. At each point it lowers itself until the ArUco markers measure the TCP at `PLACE_Z`.

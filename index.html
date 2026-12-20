@@ -114,7 +114,7 @@ button:active{transform:translate(2px,2px)}
 .camview img,.camview canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block}
 .camview canvas{image-rendering:pixelated}
 .camview img[hidden],.camview canvas[hidden],.nosig[hidden]{display:none}
-.nosig{position:absolute;inset:0;margin:auto;height:max-content;width:max-content;padding:8px 16px;background:#000;border:3px solid #f8f8f8;text-align:center;font-size:clamp(16px,3vw,28px);color:#f8f8f8;text-shadow:3px 3px 0 #000;letter-spacing:.1em}
+.nosig{position:absolute;inset:0;margin:auto;height:max-content;width:max-content;max-width:86%;padding:8px 16px;background:#000;border:3px solid #f8f8f8;text-align:center;font-size:clamp(16px,3vw,28px);color:#f8f8f8;text-shadow:3px 3px 0 #000;letter-spacing:.1em}
 .nosig small{display:block;font-size:12px;color:#bcbcbc;letter-spacing:.06em}
 /* laptop: two columns that fit the window (left: game + controller, right: camera, chart, connection + log) */
 @media (min-width:1000px) and (min-height:560px){
@@ -607,13 +607,13 @@ const bridge={
 };
 const rState=document.getElementById('rState');
 function showRobotState(m){   // real robot state reported by the server
-  camErr=m.camera_error||null;
+  camErr=m.camera_error||null;camMode=m.camera||'old';
   const j=(m.joints||[]).map((v,i)=>'J'+(i+1)+' '+(+v).toFixed(0)).join(' '),p=m.pose?'  TCP '+m.pose.map(v=>(+v).toFixed(0)).join(', ')+' mm':'';
   rState.hidden=false;rState.textContent='ROBOT '+(m.moving?'MOVING ('+(m.task||'')+')':'IDLE')+'  '+j+p+(m.hand?'  hand '+m.hand:'')+(m.tcp_height!=null?'  height '+m.tcp_height+' mm':'')+(m.camera_error?'  CAMERA ERROR: '+m.camera_error:'');}
 /* ---------- camera panel: JPEG frames from the robot server ({op:'frame', jpeg:<base64>, w, h}) ---------- */
 const camImg=document.getElementById('camImg'),camNoise=document.getElementById('camNoise'),camMsg=document.getElementById('camMsg'),
   camInfo=document.getElementById('camInfo'),camLamp=document.getElementById('camLamp'),cnx=camNoise.getContext('2d');
-let camLast=0,camCount=0,camFps=0,camFpsT=0,camErr=null;
+let camLast=0,camCount=0,camFps=0,camFpsT=0,camErr=null,camMode=null;   // camMode: on / off / old (server without the camera stream)
 function showCamFrame(m){camImg.src='data:image/jpeg;base64,'+m.jpeg;camLast=performance.now();camCount++;camW=m.w;camH=m.h;}
 let camW=0,camH=0,camBars=false;
 // colour bars like a TV station's test card after broadcast hours (7 bars, a reversed strip, then the bottom row)
@@ -629,10 +629,11 @@ function camTick(now){
   const live=bridge.online&&now-camLast<2000;
   if(now-camFpsT>1000){camFps=camCount;camCount=0;camFpsT=now;}
   camImg.hidden=!live;camNoise.hidden=live;camMsg.hidden=live;camLamp.className='lamp '+(live?'on':bridge.online?'wait':'');
-  camInfo.textContent=live?camW+'x'+camH+' '+camFps+' FPS':bridge.online?(camErr?'CAMERA ERROR':'WAITING'):'NO SIGNAL';
+  const why=!bridge.online?['NO SIGNAL','CONNECT TO THE ROBOT']:camErr?['CAMERA ERROR',camErr]:camMode==='off'?['CAMERA OFF','THE SERVER WAS STARTED WITH --no-camera']
+    :camMode==='old'?['NO CAMERA STREAM','UPDATE uroarm_server.py ON THE ROBOT PC']:['WAITING FOR CAMERA','SEE THE uroarm_server.py WINDOW FOR MESSAGES'];
+  camInfo.textContent=live?camW+'x'+camH+' '+camFps+' FPS':why[0];
   if(!live){   // "off the air" colour-bar test pattern
-    camMsg.firstChild.textContent=bridge.online?(camErr?'CAMERA ERROR':'WAITING FOR CAMERA'):'NO SIGNAL';
-    camMsg.lastChild.textContent=bridge.online?(camErr||'START uroarm_server.py WITH THE CAMERA'):'CONNECT TO THE ROBOT';
+    camMsg.firstChild.textContent=why[0];camMsg.lastChild.textContent=why[1];
     if(!camBars)drawColorBars();
   }
   requestAnimationFrame(camTick);

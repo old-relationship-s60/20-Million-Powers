@@ -91,6 +91,8 @@ class Robot:
                       "data/arm.json and close arm.py or other apps using the camera.")
         self.show_window = use_camera and show_window
         self.camera_error = None
+        self.vision_error = None
+        self.streamed = False
         self.cxy = (np.nan, np.nan)       # latest AI work position on the camera image
         # marker state used by arm.calibrate_xy() / get_tcp() (module globals in arm.py)
         arm.marker_ids = self.params["marker-ids"]
@@ -133,7 +135,10 @@ class Robot:
                     self.stop()
                     await self.broadcast({"op": "error", "message": f"{task}: {e}"})
             if self.use_camera:
-                self.camera_tick()
+                try:
+                    self.camera_tick()
+                except Exception as e:   # never let the camera stop the robot
+                    self.set_camera_error(f"{type(e).__name__}: {e}")
                 if self.jpeg is not None and (self.sending is None or self.sending.done()):
                     self.sending = asyncio.ensure_future(self.broadcast(self.jpeg))
                 self.jpeg = None
@@ -154,15 +159,51 @@ class Robot:
         self.last_frame = time.time()
         import cv2
         from camera import getCameraFrame
-        from marker import detect_markers
         try:
             frame = getCameraFrame()
-        except Exception as e:           # camera unplugged / busy: report once, keep serving
-            if self.camera_error is None:
-                self.camera_error = str(e) or type(e).__name__
-                print("camera error:", self.camera_error)
+        except Exception as e:           # camera unplugged / busy: report, keep serving
+            self.set_camera_error(f"could not read the camera ({type(e).__name__}: {e})")
+            return
+        if frame is None or getattr(frame, "size", 0) == 0:
+            self.set_camera_error("the camera returned no image")
             return
         self.camera_error = None
+        try:
+            self.vision(frame)
+        except Exception as e:           # markers / AI failed: still show the image
+            msg = f"{type(e).__name__}: {e}"
+            if msg != self.vision_error:
+                self.vision_error = msg
+                print("marker / AI error (the image is still sent):", msg)
+        arm.frame = frame
+        if self.clients:                  # camera image for the web GUI
+            try:
+                h, w = frame.shape[:2]
+                small = frame if w <= FRAME_W else cv2.resize(frame, (FRAME_W, round(h * FRAME_W / w)))
+                ok, buf = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 70])
+                if not ok:
+                    raise RuntimeError("JPEG encoding failed")
+                self.jpeg = {"op": "frame", "jpeg": base64.b64encode(buf.tobytes()).decode("ascii"),
+                             "w": int(w), "h": int(h)}
+                if not self.streamed:
+                    self.streamed = True
+                    print(f"camera: sending {w}x{h} images to the GUI")
+            except Exception as e:
+                self.set_camera_error(f"image could not be sent: {e}")
+        if self.show_window:
+            h = frame.shape[0]
+            cv2.imshow("camera", frame if h <= 720 else cv2.resize(frame, (720, 720)))
+            cv2.waitKey(1)               # lets OpenCV draw the window
+
+    def set_camera_error(self, msg):
+        if msg != self.camera_error:
+            print("camera error:", msg)
+        self.camera_error = msg
+
+    def vision(self, frame):
+        # AI inference while idle, ArUco markers / TCP height while the arm is still (draws on frame)
+        import cv2
+        from marker import detect_markers
         if self.moving is None and arm.inference is not None:
             self.cxy = arm.inference.get(frame)
         arm.tcp_height = np.nan
@@ -184,18 +225,6 @@ class Robot:
             cx, cy = self.cxy
             if not np.isnan(cx):
                 cv2.circle(frame, (int(cx), int(cy)), 20, (255, 0, 0), -1)
-        arm.frame = frame
-        if self.clients:                  # camera image for the web GUI
-            h, w = frame.shape[:2]
-            small = frame if w <= FRAME_W else cv2.resize(frame, (FRAME_W, round(h * FRAME_W / w)))
-            ok, buf = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 70])
-            if ok:
-                self.jpeg = {"op": "frame", "jpeg": base64.b64encode(buf.tobytes()).decode("ascii"),
-                             "w": int(w), "h": int(h)}
-        if self.show_window:
-            h = frame.shape[0]
-            cv2.imshow("camera", frame if h <= 720 else cv2.resize(frame, (720, 720)))
-            cv2.waitKey(1)               # lets OpenCV draw the window
 
     def state(self):
         joints = [round(float(servo_to_angle(ch, deg)), 1) for ch, deg in enumerate(servo_angles)]
@@ -205,7 +234,8 @@ class Robot:
         except Exception:
             pose = None
         msg = {"op": "state", "joints": joints, "pose": pose,
-               "moving": self.moving is not None, "task": self.task, "hand": self.hand}
+               "moving": self.moving is not None, "task": self.task, "hand": self.hand,
+               "camera": "on" if self.use_camera else "off"}
         if self.camera_error:
             msg["camera_error"] = self.camera_error
         if self.task == "adjust_xy":
@@ -351,6 +381,7 @@ async def serve(robot, host, port):
 
     async with websockets.serve(client, host, port):
         print(f"uroarm server listening on ws://{host}:{port}")
+        print("camera:", "on (images go to the GUI's CAMERA panel)" if robot.use_camera else "off (--no-camera)")
         await robot.run()
 
 
