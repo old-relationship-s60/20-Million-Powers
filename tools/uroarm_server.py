@@ -9,7 +9,8 @@ settings, kinematics and hand-eye calibration in data/arm.json behave the same.
 Setup
   1. Copy this file into the uroarm folder (next to arm.py, servo.py, kinematics.py).
   2. pip install websockets
-  3. python uroarm_server.py              (add --no-camera to run without camera / AI)
+  3. python uroarm_server.py              (opens the "camera" window like arm.py;
+                                          --no-window: no window, --no-camera: no camera / AI)
   4. Open the web GUI and press CONNECT (ws://localhost:8765), or open it with
      ?ws=ws://<robot-pc>:8765
 
@@ -66,7 +67,7 @@ JOG_MAP = {
 
 
 class Robot:
-    def __init__(self, use_camera):
+    def __init__(self, use_camera, show_window=True):
         self.params = read_params()
         arm.params = self.params          # arm.py functions read these module globals
         arm.is_moving = False
@@ -79,6 +80,14 @@ class Robot:
             from marker import init_markers
             init_markers(self.params)
             initCamera(self.params)
+            import camera
+            cap = getattr(camera, "cap", None)
+            if cap is None or not cap.isOpened():
+                print(f"WARNING: camera {self.params.get('camera-index')} did not open. Check 'camera-index' in "
+                      "data/arm.json and close arm.py or other apps using the camera.")
+        self.show_window = use_camera and show_window
+        self.camera_error = None
+        self.cxy = (np.nan, np.nan)       # latest AI work position on the camera image
         # marker state used by arm.calibrate_xy() / get_tcp() (module globals in arm.py)
         arm.marker_ids = self.params["marker-ids"]
         arm.marker_table = np.array([[0] * 5] * len(arm.marker_ids), dtype=np.float32)
@@ -117,10 +126,8 @@ class Robot:
                     task = self.task
                     self.stop()
                     await self.broadcast({"op": "error", "message": f"{task}: {e}"})
-            if self.use_camera and self.task == "adjust_xy":
-                self.poll_markers()
-            elif self.use_camera and arm.inference is not None and self.moving is None:
-                self.poll_camera()
+            if self.use_camera:
+                self.camera_tick()
             now = time.time()
             if now - last_state >= STATE_EVERY:
                 last_state = now
@@ -130,37 +137,49 @@ class Robot:
                     print("state error:", e)
             await asyncio.sleep(TICK)
 
-    def poll_camera(self):
+    def camera_tick(self):
+        # The camera part of arm.py's main loop, every 0.1 s: AI inference while idle,
+        # ArUco markers / TCP height while the arm is still, and the "camera" window.
         if time.time() - self.last_frame < 0.1:
             return
-        from camera import getCameraFrame
         self.last_frame = time.time()
-        arm.frame = getCameraFrame()
-        arm.inference.get(arm.frame)
-
-    def poll_markers(self):
-        # The camera part of arm.py's main loop: while Adjust XY runs, measure the TCP
-        # height from the ArUco markers (NaN while the arm is moving).
-        if time.time() - self.last_frame < 0.1:
-            return
+        import cv2
         from camera import getCameraFrame
         from marker import detect_markers
-        self.last_frame = time.time()
-        arm.frame = getCameraFrame()
+        try:
+            frame = getCameraFrame()
+        except Exception as e:           # camera unplugged / busy: report once, keep serving
+            if self.camera_error is None:
+                self.camera_error = str(e) or type(e).__name__
+                print("camera error:", self.camera_error)
+            return
+        self.camera_error = None
+        if self.moving is None and arm.inference is not None:
+            self.cxy = arm.inference.get(frame)
         arm.tcp_height = np.nan
         if arm.is_moving:
             arm.tcp_cam, arm.tcp_scr = None, None
-            return
-        arm.frame, vecs = detect_markers(arm.marker_ids, arm.frame)
-        for ch, vec in enumerate(vecs):
-            if vec is None:
-                arm.marker_table[ch, :] = [np.nan] * 5
-            else:
-                arm.marker_table[ch, :] = vec
-                arm.marker_table[ch, 2] = np.abs(arm.marker_table[ch, 2])   # z should be positive
-        if arm.normal_vector is None:
-            arm.normal_vector, arm.basis_point = arm.set_plane(vecs[:3])
-        arm.tcp_cam, arm.tcp_scr, arm.tcp_height = arm.get_tcp()
+        else:
+            frame, vecs = detect_markers(arm.marker_ids, frame)
+            for ch, vec in enumerate(vecs):
+                if vec is None:
+                    arm.marker_table[ch, :] = [np.nan] * 5
+                else:
+                    arm.marker_table[ch, :] = vec
+                    arm.marker_table[ch, 2] = np.abs(arm.marker_table[ch, 2])   # z should be positive
+            if arm.normal_vector is None:
+                arm.normal_vector, arm.basis_point = arm.set_plane(vecs[:3])
+            arm.tcp_cam, arm.tcp_scr, arm.tcp_height = arm.get_tcp()
+            if arm.tcp_scr is not None:
+                cv2.circle(frame, (int(arm.tcp_scr.x), int(arm.tcp_scr.y)), 10, (0, 0, 255), -1)
+            cx, cy = self.cxy
+            if not np.isnan(cx):
+                cv2.circle(frame, (int(cx), int(cy)), 20, (255, 0, 0), -1)
+        arm.frame = frame
+        if self.show_window:
+            h = frame.shape[0]
+            cv2.imshow("camera", frame if h <= 720 else cv2.resize(frame, (720, 720)))
+            cv2.waitKey(1)               # lets OpenCV draw the window
 
     def state(self):
         joints = [round(float(servo_to_angle(ch, deg)), 1) for ch, deg in enumerate(servo_angles)]
@@ -171,6 +190,8 @@ class Robot:
             pose = None
         msg = {"op": "state", "joints": joints, "pose": pose,
                "moving": self.moving is not None, "task": self.task, "hand": self.hand}
+        if self.camera_error:
+            msg["camera_error"] = self.camera_error
         if self.task == "adjust_xy":
             h = arm.tcp_height
             msg["tcp_height"] = None if h is None or np.isnan(h) else round(float(h), 1)
@@ -258,7 +279,9 @@ class Robot:
             from infer import Inference
             arm.inference = Inference()
         self.last_frame = 0.0
-        self.poll_camera()
+        self.camera_tick()
+        if arm.frame is None:
+            raise RuntimeError("no camera image: " + (self.camera_error or "camera not ready"))
         work = arm.get_arm_xyz_of_work()   # (scr_x, scr_y, arm_x, arm_y, arm_z), NaN until ready
         if any(math.isnan(v) for v in work):
             return {"op": "detections", "results": [], "note": "model warming up; press AI again"}
@@ -320,8 +343,9 @@ def main():
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--no-camera", action="store_true", help="run without camera and AI")
+    ap.add_argument("--no-window", action="store_true", help="use the camera but do not open its window")
     a = ap.parse_args()
-    robot = Robot(use_camera=not a.no_camera)
+    robot = Robot(use_camera=not a.no_camera, show_window=not a.no_window)
     try:
         asyncio.run(serve(robot, a.host, a.port))
     except KeyboardInterrupt:

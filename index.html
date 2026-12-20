@@ -557,7 +557,7 @@ const bridge={
 const rState=document.getElementById('rState');
 function showRobotState(m){   // real robot state reported by the server
   const j=(m.joints||[]).map((v,i)=>'J'+(i+1)+' '+(+v).toFixed(0)).join(' '),p=m.pose?'  TCP '+m.pose.map(v=>(+v).toFixed(0)).join(', ')+' mm':'';
-  rState.hidden=false;rState.textContent='ROBOT '+(m.moving?'MOVING ('+(m.task||'')+')':'IDLE')+'  '+j+p+(m.hand?'  hand '+m.hand:'')+(m.tcp_height!=null?'  height '+m.tcp_height+' mm':'');}
+  rState.hidden=false;rState.textContent='ROBOT '+(m.moving?'MOVING ('+(m.task||'')+')':'IDLE')+'  '+j+p+(m.hand?'  hand '+m.hand:'')+(m.tcp_height!=null?'  height '+m.tcp_height+' mm':'')+(m.camera_error?'  CAMERA ERROR: '+m.camera_error:'');}
 wsUrlEl.value=bridge.url;
 wsBtn.addEventListener('click',()=>{audio();bridge.want?bridge.disconnect():bridge.connect(wsUrlEl.value);});
 wsUrlEl.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();bridge.connect(wsUrlEl.value);}});
