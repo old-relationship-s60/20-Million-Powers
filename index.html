@@ -600,7 +600,8 @@ const bridge={
     if(m.op==='ack')return;                     // quiet: acks only confirm delivery
     if(m.op==='state'){showRobotState(m);return;}   // periodic (5 Hz): shown in the panel, not the log
     logLine('< '+JSON.stringify(m),m.op==='error'||m.op==='estop'?'err':'rx');
-    if(m.op==='error'){sfx.buzz();say('ROBOT ERROR','Robot error: '+(m.message||'unknown'));}
+    if(m.op==='error'){sfx.buzz();if(ai&&ai.robot&&ai.phase==='scan')aiEnd();say('ROBOT ERROR','Robot error: '+(m.message||'unknown'));}
+    else if(m.op==='detections'){if(ai&&ai.robot&&ai.phase==='scan')aiFromRobot(m);}
     else if(m.op==='estop'){stopCmd(true);}
     else if(m.op==='done'&&m.task==='adjust_xy'){sfx.get();say('ADJUST XY DONE','Robot: Adjust XY finished, hand-eye calibration saved');}
   }
@@ -755,13 +756,37 @@ function aiRun(){
   if(busy||calibMode){sfx.buzz();return;}
   const left=figs.filter(f=>f.state==='shelf'&&f.oy===0);if(!left.length){sfx.buzz();say('NOTHING TO DETECT','No figures left to detect');return;}
   busy=true;ai={phase:'scan',t:0,dets:[]};sfx.select();say('AI SCANNING...','AI: recognizing figures...');
+  if(bridge.online){   // real robot: wait for its camera detection, then match the block colour to a figure
+    ai.robot=true;bridge.send({op:'detect'});
+    ai.timer=setTimeout(()=>{if(ai&&ai.robot&&ai.phase==='scan'){aiEnd();sfx.buzz();say('AI: NO REPLY','AI: no answer from the robot');}},20000);
+    return;
+  }
   bridge.send({op:'detect',model:'mock'});
   run([S.wait(1.3,{end:()=>{
       ai.dets=left.map(f=>({f,conf:Math.round(80+Math.random()*19)}));ai.dets.sort((a,b)=>b.conf-a.conf);ai.best=ai.dets[0].f;ai.phase='found';
       sfx.get();bridge.send({op:'detections',results:ai.dets.map(d=>({label:d.f.c+'_'+d.f.s,conf:d.conf/100,bbox_px:[d.f.x-18,d.f.g-27,36,31],pos_mm:worldOf(d.f)}))});
       busy=false;sel=ai.best.i;aiSay();}})]);
 }
-function aiSay(){const d=ai.dets.find(d=>d.f===ai.best);say('AI '+ai.dets.length+' FOUND / GRAB '+ai.best.en,'AI found '+ai.dets.length+': '+ai.best.jp+' ('+d.conf+'%) - press GRAB');}
+function aiEnd(){if(ai&&ai.timer)clearTimeout(ai.timer);ai=null;busy=false;}
+const COLOR_EN={red:'RED',green:'GREEN',blue:'BLUE',yellow:'YELLOW',orange:'ORANGE',purple:'PURPLE',white:'WHITE',black:'BLACK'};
+function aiFromRobot(m){   // robot detection: {results:[{scr,pos_mm,color}]} -> figures of the same colour
+  clearTimeout(ai.timer);
+  const r=(m.results||[])[0];
+  if(!r){aiEnd();sfx.buzz();say(m.note?'AI: TRY AGAIN':'AI: NOTHING FOUND','AI: '+(m.note||'no block found'));return;}
+  const left=figs.filter(f=>f.state==='shelf'&&f.oy===0),col=r.color||'unknown',cname=COLOR_EN[col]||'?';
+  let dets=left.filter(f=>f.c===col);
+  const match=dets.length>0;
+  if(!match)dets=left;   // no figure of that colour: let the user choose by tapping a box
+  dets.sort((a,b)=>b.g-a.g||Math.abs(a.x-128)-Math.abs(b.x-128));   // front row first
+  ai.dets=dets.map(f=>({f,conf:match?cname:'?',lab:match?cname:'?'}));ai.best=dets[0];ai.phase='found';ai.color=col;ai.match=match;
+  busy=false;sel=ai.best.i;sfx.get();aiSay();
+}
+function aiSay(){const d=ai.dets.find(d=>d.f===ai.best);
+  if(ai.robot){const cn=COLOR_EN[ai.color]||ai.color.toUpperCase();
+    if(ai.match)say('AI: '+cn+' BLOCK / GRAB '+ai.best.en,'AI found a '+ai.color+' block: '+ai.best.jp+' - press GRAB');
+    else say('AI: '+cn+' BLOCK? TAP A BOX','AI found a block ('+ai.color+'), but no figure has that colour: tap a box, then GRAB');
+    return;}
+  say('AI '+ai.dets.length+' FOUND / GRAB '+ai.best.en,'AI found '+ai.dets.length+': '+ai.best.jp+' ('+d.conf+'%) - press GRAB');}
 function clawCmd(close){
   if(close&&!busy&&!calibMode&&ai&&ai.phase==='found'){const f=ai.best;ai=null;pick(f);return;}   // AI detected -> GRAB picks the chosen target
   if(busy||calibMode){sfx.buzz();return;}
@@ -806,7 +831,7 @@ function homeCmd(){
 function stopCmd(fromRobot){
   if(!fromRobot)bridge.send({op:'stop'});sfx.buzz();shake=.15;
   if(!busy){say('STOP','Stopped');return;}
-  seq=null;ai=null;stopped=true;say('STOPPED - PRESS HOME','Emergency stop: press HOME');
+  seq=null;if(ai&&ai.timer)clearTimeout(ai.timer);ai=null;stopped=true;say('STOPPED - PRESS HOME','Emergency stop: press HOME');
 }
 function idleSay(){const f=figs[sel];if(f&&f.state==='shelf')say('> '+f.en,'No.'+(f.i+1)+' '+f.jp+': tap to catch');}
 function reset(){
@@ -916,7 +941,7 @@ function drawOverlays(){
   if(ai&&ai.phase==='found')for(const d of ai.dets){const f=d.f,best=f===ai.best,col=best?'#F8B800':'#58D854',x0=f.x-19,y0=f.g-29,w=38,h=33;
     if(best&&Math.floor(clock*8)%2)continue;
     ctx.fillStyle=col;ctx.fillRect(x0,y0,w,1);ctx.fillRect(x0,y0+h,w,1);ctx.fillRect(x0,y0,1,h);ctx.fillRect(x0+w-1,y0,1,h+1);
-    const lab=d.conf+'';ctx.fillStyle=col;ctx.fillRect(x0,y0-7,tw(lab)+3,7);text(ctx,lab,x0+2,y0-6,K);}
+    const lab=(d.lab||d.conf)+'';ctx.fillStyle=col;ctx.fillRect(x0,y0-7,tw(lab)+3,7);text(ctx,lab,x0+2,y0-6,K);}
   if(calibMode){CAL.forEach((p,i)=>{const col=i===calNext?'#F8B800':'#F83800';ctx.fillStyle=K;ctx.fillRect(p.sx-6,p.sy-1,13,3);ctx.fillRect(p.sx-1,p.sy-6,3,13);
       ctx.fillStyle=col;ctx.fillRect(p.sx-5,p.sy,11,1);ctx.fillRect(p.sx,p.sy-5,1,11);textS(ctx,'P'+(i+1),p.sx+4,p.sy-10,col);});
     textS(ctx,'CALIB TAP P'+(calNext+1),6,22,'#F8B800');}

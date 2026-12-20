@@ -70,6 +70,33 @@ JOG_MAP = {
 }
 
 
+# OpenCV hue (0-179) ranges of the block colours; the GUI picks a figure of the same colour
+HUES = [("red", 0, 8), ("orange", 8, 20), ("yellow", 20, 35), ("green", 35, 85),
+        ("blue", 85, 130), ("purple", 130, 160), ("red", 160, 180)]
+
+
+def block_color(img, x, y, r=14):
+    """Colour name of the block around screen point (x, y): the most common hue of the
+    saturated pixels in a small square, or white / black / unknown."""
+    import cv2
+    if img is None or math.isnan(x) or math.isnan(y):
+        return "unknown", None
+    h, w = img.shape[:2]
+    x0, x1 = max(0, int(x) - r), min(w, int(x) + r + 1)
+    y0, y1 = max(0, int(y) - r), min(h, int(y) + r + 1)
+    if x0 >= x1 or y0 >= y1:
+        return "unknown", None
+    hsv = cv2.cvtColor(np.ascontiguousarray(img[y0:y1, x0:x1]), cv2.COLOR_BGR2HSV).reshape(-1, 3).astype(int)
+    med = [int(v) for v in np.median(hsv, axis=0)]
+    vivid = hsv[(hsv[:, 1] >= 70) & (hsv[:, 2] >= 50)]
+    if len(vivid) < len(hsv) * 0.25:   # mostly grey: white / black block
+        return ("white" if med[2] >= 150 else "black" if med[2] < 60 else "unknown"), med
+    votes = {}
+    for name, lo, hi in HUES:
+        votes[name] = votes.get(name, 0) + int(((vivid[:, 0] >= lo) & (vivid[:, 0] < hi)).sum())
+    return max(votes, key=votes.get), med
+
+
 class Robot:
     def __init__(self, use_camera, show_window=False):
         self.params = read_params()
@@ -92,6 +119,7 @@ class Robot:
         self.show_window = use_camera and show_window
         self.camera_error = None
         self.vision_error = None
+        self.raw = None
         self.streamed = False
         self.cxy = (np.nan, np.nan)       # latest AI work position on the camera image
         # marker state used by arm.calibrate_xy() / get_tcp() (module globals in arm.py)
@@ -168,6 +196,7 @@ class Robot:
             self.set_camera_error("the camera returned no image")
             return
         self.camera_error = None
+        self.raw = frame.copy()           # undrawn image, for the block colour
         try:
             self.vision(frame)
         except Exception as e:           # markers / AI failed: still show the image
@@ -333,8 +362,10 @@ class Robot:
             return {"op": "detections", "results": [], "note": "model warming up; press AI again"}
         self.work = tuple(float(v) for v in work)
         sx, sy, ax, ay, az = self.work
+        color, hsv = block_color(self.raw, sx, sy)
+        print(f"AI: {color} block at screen ({sx:.0f}, {sy:.0f}), arm ({ax:.1f}, {ay:.1f}, {az:.1f}) mm, HSV {hsv}")
         return {"op": "detections",
-                "results": [{"scr": [round(sx), round(sy)],
+                "results": [{"scr": [round(sx), round(sy)], "color": color, "hsv": hsv,
                              "pos_mm": {"x": round(ax, 1), "y": round(ay, 1), "z": round(az, 1)}}]}
 
     def close(self):

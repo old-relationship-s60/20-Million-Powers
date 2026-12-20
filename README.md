@@ -89,7 +89,7 @@ The robot can send these JSON frames back:
 | GRAB / RELEASE (no AI target) | `close_hand()` / `open_hand()` |
 | D-pad / ▲▼ (hold) | Moves the TCP continuously in x / y / z (40 mm/s) using `inverse_kinematics()` |
 | CALIB (while connected) | Reset + Adjust XY: hand-eye calibration with `calibrate_xy()`. The result is saved to `data/arm.json`. |
-| AI | AI: starts `Inference` and returns the detected work position (camera pixels and arm mm) |
+| AI | AI: starts `Inference` and returns the detected work position (camera pixels and arm mm) and the block's colour (`red`, `green`, `blue`, `yellow`, ...). The GUI marks the figures of that colour and GRAB targets the front one; if no figure has that colour, tap a box to choose |
 | GRAB after AI | Grab: `grab()` with the latest detection |
 | STOP | Stops the current motion at once |
 
