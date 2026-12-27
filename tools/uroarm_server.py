@@ -23,7 +23,8 @@ Commands from the GUI (JSON, one per frame) and what this server does with them
   jog_start dx,dy,dz    move the TCP continuously (-1/0/1 per axis) until jog_stop
   jog_stop              end the jog
   adjust_xy             arm.py "Reset" + "Adjust XY": hand-eye calibration (CALIB button)
-  detect                arm.py "AI": start inference, reply with the work position
+  detect                arm.py "AI": start YOLO (infer.Inference) if needed, wait for a detection,
+                        reply with detections; the GUI then sends pick
   pick                  arm.py "Grab": grab() using the latest AI detection
   movej / movel / jog / detections / calibration / delivered / reset
                         GUI-side animation and bookkeeping: logged, not executed
@@ -32,7 +33,9 @@ Messages to the GUI
   ack {id}                       every command that arrived
   error {id, message}            a command could not be done
   state {joints, pose, moving, task, hand[, tcp_height]}   5 times a second
-  detections {results:[{scr, pos_mm}]}       answer to detect
+  detections {results:[{class_id, label, conf, color, scr, pos_mm}]}   answer to detect
+                                 (label: YOLO class name, from the model or "class-names" in data/arm.json;
+                                  color: block colour seen by the camera at the detected point)
   frame {jpeg, w, h}             camera image (base64 JPEG, about 10 per second)
   done {task}                    a motion task finished (ready, grab, hand, adjust_xy, ...)
 """
@@ -41,6 +44,7 @@ import base64
 import asyncio
 import json
 import math
+import threading
 import time
 
 import numpy as np
@@ -68,6 +72,27 @@ JOG_MAP = {
     "dy": ("x", -1.0),   # D-pad up (dy=-1) -> +x (away from the base)
     "dz": ("z", -1.0),   # Z down (dz=+1) -> -z
 }
+
+
+DETECT_FRESH = 0.5   # seconds: a detection made this recently while idle is used at once
+DETECT_TIMEOUT = 25  # seconds to wait for a detection (the first YOLO start takes a while)
+NAN4 = (-1, 0.0, float("nan"), float("nan"))
+
+
+def infer_result(r):
+    """Inference.get() -> (class_id, confidence, cx, cy).
+    The YOLO infer.py returns (class_id, confidence, cx, cy) and (-1, 0.0, nan, nan) when it has
+    no new result; the older infer.py returns (cx, cy)."""
+    if r is None:
+        return NAN4
+    r = tuple(r)
+    if len(r) == 4:
+        c, conf, x, y = r
+    elif len(r) == 2:
+        c, conf, (x, y) = -1, 0.0, r
+    else:
+        raise ValueError(f"Inference.get() returned {len(r)} values")
+    return int(c), float(conf), float(x), float(y)
 
 
 # OpenCV hue (0-179) ranges of the block colours; the GUI picks a figure of the same colour
@@ -120,8 +145,13 @@ class Robot:
         self.camera_error = None
         self.vision_error = None
         self.raw = None
+        self.det = NAN4                   # latest AI detection (class_id, confidence, cx, cy)
+        self.det_time = 0.0
+        self.last_poll = 0.0
+        self.outbox = []                  # messages a motion task wants sent to the GUI
+        self.class_names = {int(k): v for k, v in self.params.get("class-names", {}).items()} \
+            if isinstance(self.params.get("class-names"), dict) else {}
         self.streamed = False
-        self.cxy = (np.nan, np.nan)       # latest AI work position on the camera image
         # marker state used by arm.calibrate_xy() / get_tcp() (module globals in arm.py)
         arm.marker_ids = self.params["marker-ids"]
         arm.marker_table = np.array([[0] * 5] * len(arm.marker_ids), dtype=np.float32)
@@ -152,7 +182,9 @@ class Robot:
             if self.moving is not None:
                 try:
                     next(self.moving)
+                    await self.flush()
                 except StopIteration:
+                    await self.flush()
                     task = self.task
                     self.moving, self.task = None, None
                     self.params["prev-servo"] = [float(v) for v in servo_angles]   # plain floats: numpy 2 keeps float32
@@ -234,7 +266,7 @@ class Robot:
         import cv2
         from marker import detect_markers
         if self.moving is None and arm.inference is not None:
-            self.cxy = arm.inference.get(frame)
+            self.poll_inference()
         arm.tcp_height = np.nan
         if arm.is_moving:
             arm.tcp_cam, arm.tcp_scr = None, None
@@ -251,9 +283,19 @@ class Robot:
             arm.tcp_cam, arm.tcp_scr, arm.tcp_height = arm.get_tcp()
             if arm.tcp_scr is not None:
                 cv2.circle(frame, (int(arm.tcp_scr.x), int(arm.tcp_scr.y)), 10, (0, 0, 255), -1)
-            cx, cy = self.cxy
-            if not np.isnan(cx):
+            _, _, cx, cy = self.det
+            if time.time() - self.det_time < 1.0 and not np.isnan(cx):
                 cv2.circle(frame, (int(cx), int(cy)), 20, (255, 0, 0), -1)
+
+    def poll_inference(self):
+        # give YOLO the latest camera image and keep its newest result
+        # (Inference.get() hands each result out only once)
+        if self.raw is None:
+            return
+        self.last_poll = time.time()
+        det = infer_result(arm.inference.get(self.raw))
+        if not np.isnan(det[2]):
+            self.det, self.det_time = det, time.time()
 
     def state(self):
         joints = [round(float(servo_to_angle(ch, deg)), 1) for ch, deg in enumerate(servo_angles)]
@@ -271,6 +313,10 @@ class Robot:
             h = arm.tcp_height
             msg["tcp_height"] = None if h is None or np.isnan(h) else round(float(h), 1)
         return msg
+
+    async def flush(self):
+        while self.outbox:
+            await self.broadcast(self.outbox.pop(0))
 
     async def broadcast(self, msg):
         if not self.clients:
@@ -311,7 +357,7 @@ class Robot:
             return
         if op == "gripper" and self.task == "grab":
             return    # the GUI's pick animation also opens/closes its claw; arm.grab() does the real one
-        if op in ("home", "gripper", "jog_start", "pick", "adjust_xy") and self.moving is not None and self.task != "jog":
+        if op in ("home", "gripper", "jog_start", "pick", "adjust_xy", "detect") and self.moving is not None and self.task != "jog":
             raise RuntimeError(f"busy ({self.task}); press STOP first")
         if op == "home":
             self.start("ready", arm.move_to_ready())
@@ -322,14 +368,12 @@ class Robot:
         elif op == "jog_start":
             self.start("jog", self.jog({k: msg.get(k, 0) for k in ("dx", "dy", "dz")}))
         elif op == "detect":
-            return self.detect()
+            self.detect()
         elif op == "adjust_xy":
             self.adjust_xy()
         elif op == "pick":
-            if self.work is None:
-                self.detect()
             if self.work is None or any(math.isnan(v) for v in self.work):
-                raise RuntimeError("no work detected yet: press AI and wait, then GRAB")
+                raise RuntimeError("no work detected yet: press AI")
             self.start("grab", arm.grab(*self.work))
         # movej / movel / jog / detections / calibration / delivered / reset:
         # GUI animation and bookkeeping only. The real path comes from arm.grab().
@@ -346,27 +390,54 @@ class Robot:
         self.start("adjust_xy", arm.calibrate_xy())
 
     def detect(self):
+        # arm.py "AI": start YOLO (infer.Inference) if needed, then wait for a detection
         if not self.use_camera:
             raise RuntimeError("camera is off (server started with --no-camera)")
         if "hand-eye" not in self.params:
             raise RuntimeError("no hand-eye calibration: press CALIB (Adjust XY) first")
         if arm.inference is None:
+            print("AI: starting inference (infer.Inference) ...")
             from infer import Inference
             arm.inference = Inference()
-        self.last_frame = 0.0
-        self.camera_tick()
-        if arm.frame is None:
-            raise RuntimeError("no camera image: " + (self.camera_error or "camera not ready"))
-        work = arm.get_arm_xyz_of_work()   # (scr_x, scr_y, arm_x, arm_y, arm_z), NaN until ready
-        if any(math.isnan(v) for v in work):
-            return {"op": "detections", "results": [], "note": "model warming up; press AI again"}
-        self.work = tuple(float(v) for v in work)
-        sx, sy, ax, ay, az = self.work
+            self.load_class_names()
+        self.start("detect", self.detect_task())
+
+    def detect_task(self):
+        start = time.time()
+        while time.time() - self.det_time > DETECT_FRESH:
+            if time.time() - start > DETECT_TIMEOUT:
+                print("AI: nothing detected")
+                self.outbox.append({"op": "detections", "results": [], "note": "nothing detected"})
+                return
+            if time.time() - self.last_poll >= 0.1:
+                self.poll_inference()
+            yield
+        class_id, conf, sx, sy = self.det
+        ax, ay, az = (float(v) for v in arm.get_arm_xyz_from_screen(sx, sy))
+        self.work = (sx, sy, ax, ay, az)
         color, hsv = block_color(self.raw, sx, sy)
-        print(f"AI: {color} block at screen ({sx:.0f}, {sy:.0f}), arm ({ax:.1f}, {ay:.1f}, {az:.1f}) mm, HSV {hsv}")
-        return {"op": "detections",
-                "results": [{"scr": [round(sx), round(sy)], "color": color, "hsv": hsv,
-                             "pos_mm": {"x": round(ax, 1), "y": round(ay, 1), "z": round(az, 1)}}]}
+        label = self.class_names.get(class_id, "")
+        print(f"AI: class {class_id} {label!r} ({conf:.2f}), {color} at screen ({sx:.0f}, {sy:.0f}), "
+              f"arm ({ax:.1f}, {ay:.1f}, {az:.1f}) mm, HSV {hsv}")
+        self.outbox.append({"op": "detections",
+                            "results": [{"class_id": class_id, "label": label, "conf": round(conf, 3),
+                                         "scr": [round(sx), round(sy)], "color": color, "hsv": hsv,
+                                         "pos_mm": {"x": round(ax, 1), "y": round(ay, 1), "z": round(az, 1)}}]})
+
+    def load_class_names(self):
+        # class names of the YOLO model, for the GUI (or "class-names" in data/arm.json)
+        if self.class_names:
+            return
+
+        def work():
+            try:
+                import infer
+                from ultralytics import YOLO
+                self.class_names = {int(k): str(v) for k, v in YOLO(infer.MODEL_PATH).names.items()}
+                print("AI classes:", self.class_names)
+            except Exception as e:
+                print("AI: class names not available:", e)
+        threading.Thread(target=work, daemon=True).start()
 
     def close(self):
         self.stop()

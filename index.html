@@ -709,7 +709,8 @@ function run(list){seq=list;si=0;st=0;list[0].start&&list[0].start();}
 function stepSeq(dt){
   if(!seq)return;const s=seq[si];st+=dt*SPEED;const t=s.dur>0?Math.min(1,st/s.dur):1;s.upd&&s.upd(t);
   if(s.motor&&(motorT-=dt)<=0){motorT=.08;sfx.motor();}
-  if(t>=1){s.end&&s.end();si++;st=0;if(si>=seq.length){seq=null;return;}seq[si].start&&seq[si].start();}
+  if(t>=1){const cur=seq;s.end&&s.end();if(seq!==cur)return;   // end() started a new sequence
+    si++;st=0;if(si>=seq.length){seq=null;return;}seq[si].start&&seq[si].start();}
 }
 
 /* ---------- status / fx ---------- */
@@ -752,43 +753,50 @@ function pick(f){
 }
 /* ---------- robot buttons: AI / GRAB / RELEASE / HOME / STOP ---------- */
 let ai=null,stopped=false;   // ai={phase:'scan'|'found',t,dets:[...],best}
-function aiRun(){
+function aiRun(){   // AI: scan, show what was found, then go and catch it
   if(busy||calibMode){sfx.buzz();return;}
   const left=figs.filter(f=>f.state==='shelf'&&f.oy===0);if(!left.length){sfx.buzz();say('NOTHING TO DETECT','No figures left to detect');return;}
   busy=true;ai={phase:'scan',t:0,dets:[]};sfx.select();say('AI SCANNING...','AI: recognizing figures...');
-  if(bridge.online){   // real robot: wait for its camera detection, then match the block colour to a figure
+  if(bridge.online){   // real robot: its camera + YOLO find the block; the matching figure is caught
     ai.robot=true;bridge.send({op:'detect'});
-    ai.timer=setTimeout(()=>{if(ai&&ai.robot&&ai.phase==='scan'){aiEnd();sfx.buzz();say('AI: NO REPLY','AI: no answer from the robot');}},20000);
+    ai.timer=setTimeout(()=>{if(ai&&ai.robot&&ai.phase==='scan'){aiEnd();sfx.buzz();say('AI: NO REPLY','AI: no answer from the robot');}},35000);
     return;
   }
   bridge.send({op:'detect',model:'mock'});
   run([S.wait(1.3,{end:()=>{
-      ai.dets=left.map(f=>({f,conf:Math.round(80+Math.random()*19)}));ai.dets.sort((a,b)=>b.conf-a.conf);ai.best=ai.dets[0].f;ai.phase='found';
-      sfx.get();bridge.send({op:'detections',results:ai.dets.map(d=>({label:d.f.c+'_'+d.f.s,conf:d.conf/100,bbox_px:[d.f.x-18,d.f.g-27,36,31],pos_mm:worldOf(d.f)}))});
-      busy=false;sel=ai.best.i;aiSay();}})]);
+    const dets=left.map(f=>({f,conf:Math.round(80+Math.random()*19)}));dets.sort((a,b)=>b.conf-a.conf);
+    bridge.send({op:'detections',results:dets.map(d=>({label:d.f.c+'_'+d.f.s,conf:d.conf/100,bbox_px:[d.f.x-18,d.f.g-27,36,31],pos_mm:worldOf(d.f)}))});
+    const best=dets[0];
+    aiFound(dets,best.f,'AI FOUND '+best.f.en,'AI found '+dets.length+': going for the '+best.f.jp+' ('+best.conf+'%)');}})]);
+}
+function aiFound(dets,best,en,jp){   // show the boxes for a moment, then catch the best one
+  ai.dets=dets;ai.best=best;ai.phase='found';sel=best.i;sfx.get();say(en,jp);
+  run([S.wait(.9,{end:()=>{ai=null;busy=false;pick(best);}})]);
 }
 function aiEnd(){if(ai&&ai.timer)clearTimeout(ai.timer);ai=null;busy=false;}
 const COLOR_EN={red:'RED',green:'GREEN',blue:'BLUE',yellow:'YELLOW',orange:'ORANGE',purple:'PURPLE',white:'WHITE',black:'BLACK'};
-function aiFromRobot(m){   // robot detection: {results:[{scr,pos_mm,color}]} -> figures of the same colour
+// words in the YOLO class name that point to a figure's colour / shape (else the block colour seen by the camera is used)
+const COLOR_WORDS={red:['red','赤'],green:['green','緑'],blue:['blue','青']};
+const SHAPE_WORDS={pyramid:['pyramid','triangle','cone','三角','ピラミッド'],oval:['oval','egg','round','ellipse','丸','楕円'],cube:['cube','box','square','四角','キューブ']};
+function figuresFor(r,left){
+  const t=(r.label||'').toLowerCase(),find=W=>Object.keys(W).find(k=>W[k].some(w=>t.includes(w)));
+  const col=find(COLOR_WORDS)||(COLOR_WORDS[r.color]?r.color:null),shp=find(SHAPE_WORDS);
+  const hit=(col||shp)?left.filter(f=>(!col||f.c===col)&&(!shp||f.s===shp)):[];
+  return{col,shp,hit};
+}
+function aiFromRobot(m){   // robot detection: {results:[{class_id,label,conf,color,scr,pos_mm}]}
   clearTimeout(ai.timer);
   const r=(m.results||[])[0];
-  if(!r){aiEnd();sfx.buzz();say(m.note?'AI: TRY AGAIN':'AI: NOTHING FOUND','AI: '+(m.note||'no block found'));return;}
-  const left=figs.filter(f=>f.state==='shelf'&&f.oy===0),col=r.color||'unknown',cname=COLOR_EN[col]||'?';
-  let dets=left.filter(f=>f.c===col);
-  const match=dets.length>0;
-  if(!match)dets=left;   // no figure of that colour: let the user choose by tapping a box
-  dets.sort((a,b)=>b.g-a.g||Math.abs(a.x-128)-Math.abs(b.x-128));   // front row first
-  ai.dets=dets.map(f=>({f,conf:match?cname:'?',lab:match?cname:'?'}));ai.best=dets[0];ai.phase='found';ai.color=col;ai.match=match;
-  busy=false;sel=ai.best.i;sfx.get();aiSay();
+  if(!r){aiEnd();sfx.buzz();say('AI: NOTHING FOUND','AI: '+(m.note||'no block found'));return;}
+  const left=figs.filter(f=>f.state==='shelf'&&f.oy===0);
+  const {col,hit}=figuresFor(r,left),match=hit.length>0,cand=(match?hit:left).slice();
+  cand.sort((a,b)=>b.g-a.g||Math.abs(a.x-128)-Math.abs(b.x-128));   // front row first
+  const lab=col?COLOR_EN[col]:'?',what=(r.label?r.label+' ':'')+(r.color&&r.color!=='unknown'?'('+r.color+')':'');
+  const conf=r.conf?' '+Math.round(r.conf*100)+'%':'';
+  aiFound(cand.map(f=>({f,conf:lab,lab})),cand[0],'AI: '+(match?lab+' > '+cand[0].en:'? > '+cand[0].en),
+    'AI found '+(what||'a block')+conf+(match?'':' - no figure matches, using the nearest')+': going for the '+cand[0].jp);
 }
-function aiSay(){const d=ai.dets.find(d=>d.f===ai.best);
-  if(ai.robot){const cn=COLOR_EN[ai.color]||ai.color.toUpperCase();
-    if(ai.match)say('AI: '+cn+' BLOCK / GRAB '+ai.best.en,'AI found a '+ai.color+' block: '+ai.best.jp+' - press GRAB');
-    else say('AI: '+cn+' BLOCK? TAP A BOX','AI found a block ('+ai.color+'), but no figure has that colour: tap a box, then GRAB');
-    return;}
-  say('AI '+ai.dets.length+' FOUND / GRAB '+ai.best.en,'AI found '+ai.dets.length+': '+ai.best.jp+' ('+d.conf+'%) - press GRAB');}
 function clawCmd(close){
-  if(close&&!busy&&!calibMode&&ai&&ai.phase==='found'){const f=ai.best;ai=null;pick(f);return;}   // AI detected -> GRAB picks the chosen target
   if(busy||calibMode){sfx.buzz();return;}
   close?sfx.grab():sfx.open();bridge.send({op:'gripper',state:close?'close':'open'});
   const c=clawPos();
@@ -995,7 +1003,6 @@ const laptopMQ=matchMedia('(min-width:1000px) and (min-height:560px)');
 new ResizeObserver(()=>{const w=cv.clientWidth,h=cv.clientHeight;setGameWidth(laptopMQ.matches&&h>0?240*w/h:256);}).observe(cv);
 function hit(p){for(let i=figs.length-1;i>=0;i--){const f=figs[i];if(f.state==='shelf'&&Math.abs(p.x-f.x)<=20&&p.y>=f.g-27&&p.y<=f.g+4)return f;}return null;}
 cv.addEventListener('pointerdown',e=>{audio();const p=local(e);if(calibMode){calTap(p);return;}const f=hit(p);
-  if(f&&ai&&ai.phase==='found'&&!busy){if(ai.dets.some(d=>d.f===f)){ai.best=f;sel=f.i;sfx.cursor();aiSay();}return;}   // tap a detection box to choose the GRAB target
   if(f){pick(f);return;}
   if(!busy){const m=screen2arm(p.x,p.y);probe={x:p.x,y:p.y,t:1.6,m};say('X '+m.x+' Y '+m.y+' MM','Screen ('+Math.round(p.x)+', '+Math.round(p.y)+') = arm X '+m.x+' mm, Y '+m.y+' mm');}});
 cv.addEventListener('pointermove',e=>{if(e.pointerType!=='mouse')return;const f=hit(local(e));cv.style.cursor=f?'pointer':'default';if(f&&!busy&&sel!==f.i){sel=f.i;idleSay();}});

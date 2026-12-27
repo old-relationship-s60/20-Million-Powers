@@ -56,7 +56,7 @@ Each command is one JSON text frame:
 | `jog` | When a D-pad or Z button is released (GUI position summary) | `x_mm`, `y_mm`, `z_mm`, `joints` |
 | `home` | HOME button | `joints` |
 | `stop` | STOP button (emergency stop) | none |
-| `detect`, `detections` | AI button | `results` [{label, conf, bbox_px, pos_mm}] |
+| `detect`, `detections` | AI button | `results` [{class_id, label, conf, color, scr, pos_mm}] (offline mock: {label, conf, bbox_px, pos_mm}) |
 | `calibration` | CALIB → APPLY (offline, on-screen calibration) | `points`, `matrix` |
 | `adjust_xy` | CALIB while connected (robot hand-eye calibration) | none |
 | `delivered`, `reset` | Figure dropped in GOAL / RESET | `slot`, `color`, `shape` |
@@ -89,12 +89,13 @@ The robot can send these JSON frames back:
 | GRAB / RELEASE (no AI target) | `close_hand()` / `open_hand()` |
 | D-pad / ▲▼ (hold) | Moves the TCP continuously in x / y / z (40 mm/s) using `inverse_kinematics()` |
 | CALIB (while connected) | Reset + Adjust XY: hand-eye calibration with `calibrate_xy()`. The result is saved to `data/arm.json`. |
-| AI | AI: starts `Inference` and returns the detected work position (camera pixels and arm mm) and the block's colour (`red`, `green`, `blue`, `yellow`, ...). The GUI marks the figures of that colour and GRAB targets the front one; if no figure has that colour, tap a box to choose |
+| AI | AI: starts YOLO (`infer.Inference`) if needed and waits for a detection (class id, class name, confidence, position, block colour). The GUI shows the matching figure for a moment, then catches it and sends `pick`, so the robot runs `arm.grab()` on the real block. The figure is chosen by the class name (colour words red/green/blue, shape words pyramid/oval/cube) or else by the block colour |
 | GRAB after AI | Grab: `grab()` with the latest detection |
 | STOP | Stops the current motion at once |
 
 ### Notes
 - **Camera does not open:** the server prints `WARNING: camera N did not open`. Check `camera-index` in `data/arm.json`, and close `arm.py` or any other app that uses the camera. If the camera fails while the server runs, the CAMERA panel and the status line show `CAMERA ERROR`.
+- **YOLO class names:** the server reads them from the model in `infer.MODEL_PATH` (needs `ultralytics`). To set them yourself, add `"class-names": {"0": "green_cube", ...}` to `data/arm.json`.
 - **CAMERA panel says why there is no image:** `NO CAMERA STREAM` means the robot PC runs an older `uroarm_server.py` (copy the new one into the uroarm folder again). `CAMERA OFF` means the server was started with `--no-camera`. The server prints `camera: sending WxH images to the GUI` once images are going out; a marker or AI error is printed but does not stop the image.
 - **Hand-eye calibration (CALIB):**
   - While the GUI is connected, CALIB asks for confirmation, then runs Adjust XY on the robot.
